@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {handle} from '../server/api.mjs';
 import {billingConfig,startTrial,acceptServiceTerms,serviceTermsAccepted,TERMS_VERSION} from '../server/subscriptions.mjs';
+import {NAMED_USER_TERMS_VERSION} from '../server/licensing.mjs';
 import {database,setup,ORIGIN,fixed,customer} from './support/database.mjs';
 const env={QUENVIRA_BILLING_MODE:'live',QUENVIRA_PAID_LAUNCH_APPROVED:'yes',STRIPE_RESTRICTED_KEY:'rk_live_local_fixture',STRIPE_WEBHOOK_SECRET:'whsec_local_fixture',STRIPE_PRICE_ID:'price_local',STRIPE_PORTAL_CONFIGURATION:'bpc_local',QUENVIRA_SITE_ORIGIN:ORIGIN,QUENVIRA_TERMS_VERSION:TERMS_VERSION,QUENVIRA_SELF_SERVE:'yes'};
-const terms={acceptTerms:true,termsVersion:TERMS_VERSION},stamp=fixed().toISOString();
+const terms={acceptTerms:true,termsVersion:TERMS_VERSION,acceptNamedUserTerms:true,namedUserTermsVersion:NAMED_USER_TERMS_VERSION},stamp=fixed().toISOString();
 async function call(db,path,body,user='alice'){
  const headers={'oai-authenticated-user-id':user,'oai-authenticated-user-email':user+'@example.com'};
  if(body!==undefined){headers.origin=ORIGIN;headers['content-type']='application/json'}
@@ -22,7 +23,8 @@ test('live trial enrollment requires current explicit terms before creating reco
   const event=db.sqlite.prepare('SELECT * FROM events').get();assert.equal(event.user_id,'alice');assert.equal(event.action,'terms.accept.'+TERMS_VERSION);
   await acceptServiceTerms(db,workspace,'alice',terms,'2026-11-01T10:00:00Z');
   const retry=await call(db,'workspaces',{name:'Retry',...terms});assert.equal(retry.body.workspaceId,workspace);
-  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM events').get().n,1);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM events WHERE action='terms.accept.'||?").get(TERMS_VERSION).n,1);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM events').get().n,2);
   assert.deepEqual(db.sqlite.prepare('SELECT * FROM subscription_accounts').get(),account);
  }finally{db.sqlite.close()}
 });

@@ -4,6 +4,18 @@ Status: **engineering release candidate for private staging and local acceptance
 commercial launch.** This is an AI-assisted verification record, not independent human
 review, legal advice, a data-protection opinion or hosted production acceptance.
 
+
+## Subscription-protection follow-up — 28 November 2026
+
+This release-candidate record is supplemented by `SUBSCRIPTION_PROTECTION_2026-11-28.md`.
+The follow-up adds named-user acceptance evidence, one-identity-per-staff-seat enforcement,
+atomic invitation seat reservation, manager/CCS security review, bounded pseudonymous
+client signals and Worker-boundary header wrapping. Current verification is **330 platform
+tests**, **59 root tests**, six migrations/seventeen required tables, clean lint,
+TypeScript, production build and a local built-Worker header probe. No production change
+was made. The current legacy staff-slot enforcement remains the default; the proposed
+owner-inclusive policy is opt-in pending owner approval.
+
 ## Revision and scope
 
 - Repository: `cbprojectdesk-ship-it/projectdesk-platform1`
@@ -46,12 +58,12 @@ Run from `platform/` unless noted.
 
 | Check | Result |
 |---|---|
-| Platform suite (`npm test`) | **320 passed, 0 failed, 0 skipped** |
+| Platform suite (`npm test`) | **330 passed, 0 failed, 0 skipped** |
 | Root demonstration suite (`npm test` at repository root) | **59 passed, 0 failed** |
 | Syntax (`npm run check`) | passed |
 | ESLint (`npx eslint . --ignore-pattern dist --ignore-pattern .next`) | passed |
 | TypeScript (`tsc --noEmit`) | passed |
-| Migration verification (`npm run db:verify`) | 5 migrations, 11 required tables, foreign-key check OK, quick check OK |
+| Migration verification (`npm run db:verify`) | 6 migrations, 17 required tables, foreign-key check OK, quick check OK |
 | Production build (`npm run build`) | passed |
 | Production dependency audit (`pnpm audit --prod --audit-level high`) | no known vulnerabilities |
 | Full dependency audit (`pnpm audit --audit-level critical`) | 1 moderate development-only `minimatch` advisory; no high or critical |

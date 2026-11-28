@@ -34,7 +34,8 @@ export const subscriptionAccounts=sqliteTable('subscription_accounts',{
  workspaceId:text('workspace_id').primaryKey(),trialEnd:text('trial_end').notNull(),
  customerId:text('customer_id').unique(),checkoutId:text('checkout_id'),
  checkoutGeneration:integer('checkout_generation').notNull().default(0),
- termsVersion:text('terms_version'),termsAcceptedAt:text('terms_accepted_at')
+ termsVersion:text('terms_version'),termsAcceptedAt:text('terms_accepted_at'),
+namedUserTermsVersion:text('named_user_terms_version'),namedUserTermsAcceptedAt:text('named_user_terms_accepted_at'),namedUserTermsAcceptedBy:text('named_user_terms_accepted_by')
 });
 export const subscriptionEvents=sqliteTable('subscription_events',{
  id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull(),
@@ -51,4 +52,23 @@ export const invoiceOutbox=sqliteTable('invoice_outbox',{
 export const invoiceEmailEvents=sqliteTable('invoice_email_events',{
  id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),
  outboxId:text('outbox_id').notNull().references(()=>invoiceOutbox.id,{onDelete:'cascade'}),status:text('status').notNull(),createdAt:text('created_at').notNull()
+});
+
+export const accountClients=sqliteTable('account_clients',{
+ workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),userId:text('user_id').notNull(),staffId:text('staff_id'),clientHash:text('client_hash').notNull(),networkHash:text('network_hash').notNull(),deviceLabel:text('device_label').notNull(),region:text('region'),firstSeen:text('first_seen').notNull(),lastSeen:text('last_seen').notNull(),requestCount:integer('request_count').notNull().default(1)
+},t=>[primaryKey({columns:[t.workspaceId,t.userId,t.clientHash]}),index('account_clients_recent').on(t.workspaceId,t.lastSeen)]);
+export const securitySignals=sqliteTable('security_signals',{
+ id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),userId:text('user_id').notNull(),staffId:text('staff_id'),kind:text('kind').notNull(),severity:text('severity').notNull(),summary:text('summary').notNull(),clientHash:text('client_hash').notNull(),networkHash:text('network_hash').notNull(),region:text('region'),createdAt:text('created_at').notNull()
+},t=>[index('security_signals_recent').on(t.workspaceId,t.createdAt)]);
+export const securityCases=sqliteTable('security_cases',{
+ id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),subjectUserId:text('subject_user_id').notNull(),subjectStaffId:text('subject_staff_id'),kind:text('kind').notNull(),severity:text('severity').notNull(),status:text('status').notNull(),summary:text('summary').notNull(),evidence:text('evidence').notNull(),createdAt:text('created_at').notNull(),updatedAt:text('updated_at').notNull(),reviewedBy:text('reviewed_by'),resolution:text('resolution'),resolvedAt:text('resolved_at')
+},t=>[index('security_cases_open').on(t.workspaceId,t.status,t.updatedAt)]);
+export const securityCaseActions=sqliteTable('security_case_actions',{
+ id:text('id').primaryKey(),caseId:text('case_id').notNull().references(()=>securityCases.id,{onDelete:'cascade'}),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),actorUserId:text('actor_user_id').notNull(),action:text('action').notNull(),note:text('note').notNull(),createdAt:text('created_at').notNull()
+},t=>[index('security_case_actions_case').on(t.caseId,t.createdAt)]);
+export const seatEvents=sqliteTable('seat_events',{
+ id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),staffId:text('staff_id').notNull(),userId:text('user_id').notNull(),action:text('action').notNull(),createdAt:text('created_at').notNull()
+},t=>[index('seat_events_recent').on(t.workspaceId,t.createdAt)]);
+export const accountRestrictions=sqliteTable('account_restrictions',{
+ id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),userId:text('user_id').notNull(),status:text('status').notNull(),reason:text('reason').notNull(),caseId:text('case_id'),createdBy:text('created_by').notNull(),createdAt:text('created_at').notNull(),liftedBy:text('lifted_by'),liftedAt:text('lifted_at'),appeal:text('appeal')
 });

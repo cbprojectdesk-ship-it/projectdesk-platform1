@@ -65,7 +65,7 @@ test('encrypted external snapshot recovers populated state after original databa
  try{
   const file=join(dir,'independent.enc');await writeFile(file,encryptBackup(snapshot,key),{mode:0o600});source.sqlite.close();
   const restored=database();const counts=restoreIntoEmptyDatabase(restored.sqlite,decryptBackup(await readFile(file),key));
-  assert.ok(Object.values(counts).every(n=>n>0));const after=(await request(restored,'workspaces/'+w)).body;assert.deepEqual(after,before);assert.equal(after.state.invoices[0].total,9479);
+  for(const table of ['workspaces','memberships','history','operations','events','invitations','subscription_accounts','subscription_events','invoice_outbox','invoice_email_events'])assert.ok(counts[table]>0,table);const after=(await request(restored,'workspaces/'+w)).body;assert.deepEqual(after,before);assert.equal(after.state.invoices[0].total,9479);
   assert.ok(after.state.jobs.some(j=>j.status==='Paused'));assert.equal((await request(restored,'workspaces/'+w,undefined,'bob')).status,404);
   assert.equal(restored.sqlite.prepare('PRAGMA foreign_key_check').all().length,0);console.log('Synthetic encrypted recovery milliseconds:',Math.round(performance.now()-started));restored.sqlite.close();
  }finally{key.fill(0);await rm(dir,{recursive:true,force:true})}
@@ -83,7 +83,7 @@ test('restore refuses nonempty targets and rolls back broken cross-table referen
 });
 
 test('legacy full-store backups restore business records without inventing billing mappings',async()=>{
- const source=database(),w=await setup(source),snapshot=snapshotDatabase(source.sqlite);snapshot.format='quenvira-logical-backup-v1';delete snapshot.tables.subscription_accounts;delete snapshot.tables.subscription_events;delete snapshot.tables.invoice_outbox;delete snapshot.tables.invoice_email_events;delete snapshot.tables.command_attempts;const target=database();restoreIntoEmptyDatabase(target.sqlite,snapshot);assert.equal((await request(target,'workspaces/'+w)).status,200);assert.equal(target.sqlite.prepare('SELECT COUNT(*) AS n FROM subscription_accounts').get().n,0);source.sqlite.close();target.sqlite.close();
+ const source=database(),w=await setup(source),snapshot=snapshotDatabase(source.sqlite);snapshot.format='quenvira-logical-backup-v1';delete snapshot.tables.subscription_accounts;delete snapshot.tables.subscription_events;delete snapshot.tables.invoice_outbox;delete snapshot.tables.invoice_email_events;delete snapshot.tables.command_attempts;for(const table of ['account_clients','security_signals','security_cases','security_case_actions','seat_events','account_restrictions'])delete snapshot.tables[table];const target=database();restoreIntoEmptyDatabase(target.sqlite,snapshot);assert.equal((await request(target,'workspaces/'+w)).status,200);assert.equal(target.sqlite.prepare('SELECT COUNT(*) AS n FROM subscription_accounts').get().n,0);source.sqlite.close();target.sqlite.close();
 });
 
 test('restored ambiguous email is held for reconciliation rather than automatically resent',async()=>{
@@ -91,6 +91,9 @@ test('restored ambiguous email is held for reconciliation rather than automatica
  const snapshot=snapshotDatabase(source.sqlite),target=database();restoreIntoEmptyDatabase(target.sqlite,snapshot);
  assert.equal(target.sqlite.prepare('SELECT status FROM invoice_outbox').get().status,'review');source.sqlite.close();target.sqlite.close();
 });
+test('pre-upgrade v3 snapshots remain restorable with new acceptance and security fields empty',async()=>{
+ const source=database(),w=await setup(source),snapshot=snapshotDatabase(source.sqlite);for(const table of ['account_clients','security_signals','security_cases','security_case_actions','seat_events','account_restrictions'])delete snapshot.tables[table];for(const row of snapshot.tables.subscription_accounts){delete row.named_user_terms_version;delete row.named_user_terms_accepted_at;delete row.named_user_terms_accepted_by}const target=database();restoreIntoEmptyDatabase(target.sqlite,snapshot);assert.equal((await request(target,'workspaces/'+w)).status,200);assert.equal(target.sqlite.prepare('SELECT COUNT(*) AS n FROM security_cases').get().n,0);source.sqlite.close();target.sqlite.close();
+});
 test('v2 backups remain restorable without inventing historical email delivery',async()=>{
- const source=database(),w=await setup(source),snapshot=snapshotDatabase(source.sqlite);snapshot.format='quenvira-logical-backup-v2';delete snapshot.tables.invoice_outbox;delete snapshot.tables.invoice_email_events;delete snapshot.tables.command_attempts;const target=database();restoreIntoEmptyDatabase(target.sqlite,snapshot);assert.equal((await request(target,'workspaces/'+w)).status,200);assert.equal(target.sqlite.prepare('SELECT COUNT(*) AS n FROM invoice_outbox').get().n,0);source.sqlite.close();target.sqlite.close();
+ const source=database(),w=await setup(source),snapshot=snapshotDatabase(source.sqlite);snapshot.format='quenvira-logical-backup-v2';delete snapshot.tables.invoice_outbox;delete snapshot.tables.invoice_email_events;delete snapshot.tables.command_attempts;for(const table of ['account_clients','security_signals','security_cases','security_case_actions','seat_events','account_restrictions'])delete snapshot.tables[table];for(const row of snapshot.tables.subscription_accounts){delete row.named_user_terms_version;delete row.named_user_terms_accepted_at;delete row.named_user_terms_accepted_by}const target=database();restoreIntoEmptyDatabase(target.sqlite,snapshot);assert.equal((await request(target,'workspaces/'+w)).status,200);assert.equal(target.sqlite.prepare('SELECT COUNT(*) AS n FROM invoice_outbox').get().n,0);source.sqlite.close();target.sqlite.close();
 });

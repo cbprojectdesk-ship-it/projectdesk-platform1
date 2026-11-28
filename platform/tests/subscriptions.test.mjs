@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Stripe from 'stripe';
 import {billingConfig,startTrial,entitlement,checkout,webhook,billingReview,TERMS_VERSION} from '../server/subscriptions.mjs';
+import {NAMED_USER_TERMS_VERSION} from '../server/licensing.mjs';
 import {handle} from '../server/api.mjs';
 import {database,setup,fixtures,ORIGIN,customer} from './support/database.mjs';
 const timestamp='2026-10-22T12:00:00.000Z',now=Date.parse(timestamp);
 const env={QUENVIRA_BILLING_MODE:'test',STRIPE_RESTRICTED_KEY:'rk_test_fixture_only',STRIPE_WEBHOOK_SECRET:'whsec_fixture_only',STRIPE_PRICE_ID:'price_test',STRIPE_PORTAL_CONFIGURATION:'bpc_test',QUENVIRA_SITE_ORIGIN:ORIGIN,QUENVIRA_TERMS_VERSION:TERMS_VERSION,QUENVIRA_SELF_SERVE:'yes'};
-const config=billingConfig(env),terms={acceptTerms:true,termsVersion:TERMS_VERSION};
+const config=billingConfig(env),terms={acceptTerms:true,termsVersion:TERMS_VERSION,acceptNamedUserTerms:true,namedUserTermsVersion:NAMED_USER_TERMS_VERSION};
 const paid=(status='active')=>({id:'sub_test',customer:'cus_test',livemode:false,status,latest_invoice:{id:'in_confirmed',livemode:false,status:'paid',amount_remaining:0,customer:'cus_test',subscription:'sub_test'},cancel_at_period_end:false,items:{data:[{price:{id:'price_test'},quantity:1,current_period_end:Math.floor(now/1000)+2592000}]}});
 function provider(){
  const calls=[],sessions=new Map(),idempotency=new Map();let subs=[];
@@ -111,7 +112,7 @@ test('anonymous Stripe webhook is authenticated independently, never by forged b
  const f=await fixture();await expire(f);const event={id:'evt_api',type:'invoice.paid',livemode:false,data:{object:{customer:'cus_test'}}};let r=await handle(await signed(event),f.db,{billingEnv:env,billingClient:f.client});assert.equal(r.status,200);
  r=await handle(new Request(ORIGIN+'/api/quenvira/subscription-webhook',{method:'POST',body:'{}'}),f.db,{billingEnv:env,billingClient:f.client});assert.equal(r.status,400);r=await handle(await signed(event),f.db);assert.equal(r.status,503);f.db.sqlite.close();
 });
-test('self-service enrollment requires complete enabled configuration and creates trial once',async()=>{const db=database(),f={db,client:provider()};const a=await call(f,'workspaces',{name:'Fictional self-service'});assert.equal(a.status,201);assert.equal((await call(f,'workspaces/'+a.body.workspaceId+'/subscription')).body.status,'trial');const retry=await call(f,'workspaces',{name:'Retry'});assert.equal(retry.body.workspaceId,a.body.workspaceId);assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM subscription_accounts').get().n,1);db.sqlite.close()});
+test('self-service enrollment requires complete enabled configuration and creates trial once',async()=>{const db=database(),f={db,client:provider()};const a=await call(f,'workspaces',{name:'Fictional self-service',acceptNamedUserTerms:true,namedUserTermsVersion:NAMED_USER_TERMS_VERSION});assert.equal(a.status,201);assert.equal((await call(f,'workspaces/'+a.body.workspaceId+'/subscription')).body.status,'trial');const retry=await call(f,'workspaces',{name:'Retry',acceptNamedUserTerms:true,namedUserTermsVersion:NAMED_USER_TERMS_VERSION});assert.equal(retry.body.workspaceId,a.body.workspaceId);assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM subscription_accounts').get().n,1);db.sqlite.close()});
 
 
 test('provider trial and custom cancellation date are visible without restarting checkout or extending app trial',async()=>{

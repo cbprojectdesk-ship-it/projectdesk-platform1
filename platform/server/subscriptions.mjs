@@ -2,6 +2,7 @@ import {stripeOperation} from './stripe-diagnostics.mjs';
 // Server-only SaaS billing. Defaults to disabled; never trust a return URL,
 // visitor-supplied customer ID, price, status, or event metadata for access.
 import {planCatalog,planForSubscription,selectPlan,fitsPlan,publicPlans} from './plans.mjs';
+import {assertNamedUserTerms,seatPolicy} from './licensing.mjs';
 export class SubscriptionProblem extends Error {
  constructor(status,message){super(message);this.status=status}
 }
@@ -25,7 +26,7 @@ export function billingConfig(env={}) {
  let origin;try{origin=new URL(env.QUENVIRA_SITE_ORIGIN)}catch{fail(503,'Subscription origin is not configured.')}
  if(origin.protocol!=='https:'||origin.origin!==env.QUENVIRA_SITE_ORIGIN)fail(503,'Subscription origin is invalid.');
  if(mode==='live'&&env.QUENVIRA_PAID_LAUNCH_APPROVED!=='yes')fail(503,'Paid subscriptions have not been activated.');
- return {mode,key,termsVersion,price:env.STRIPE_PRICE_ID,secret:env.STRIPE_WEBHOOK_SECRET,portal:env.STRIPE_PORTAL_CONFIGURATION,origin:origin.origin,selfServe:env.QUENVIRA_SELF_SERVE==='yes',...(plans?{plans}:{})};
+ const policy=seatPolicy(env);return {mode,key,termsVersion,price:env.STRIPE_PRICE_ID,secret:env.STRIPE_WEBHOOK_SECRET,portal:env.STRIPE_PORTAL_CONFIGURATION,origin:origin.origin,selfServe:env.QUENVIRA_SELF_SERVE==='yes',seatPolicy:policy,...(plans?{plans}:{})};
 }
 export async function stripeClient(config) {
  const {default:Stripe}=await import('stripe');
@@ -90,7 +91,7 @@ export async function entitlement(db,workspace,config,client,now=Date.now()){
  const trial=Date.parse(account.trial_end)>now;
  const plan=config.plans?(planForSubscription(subscription,config)||(trial?selectPlan(config,'team'):null)):null;
  let overLimit=false;
- if(plan){const business=await db.prepare('SELECT document FROM workspaces WHERE id=?').bind(workspace).first();const members=await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=? AND role='staff'").bind(workspace).first();overLimit=!business||!fitsPlan(JSON.parse(business.document),members.n,plan);}
+ if(plan){const business=await db.prepare('SELECT document FROM workspaces WHERE id=?').bind(workspace).first();const members=await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=? AND role='staff'").bind(workspace).first();overLimit=!business||!fitsPlan(JSON.parse(business.document),members.n,plan,config.seatPolicy);}
  const periodEnd=subscription?.items?.data?.[0]?.current_period_end;
  const cancelAt=Number.isSafeInteger(subscription?.cancel_at)&&subscription.cancel_at>0?subscription.cancel_at:null;
  const cancellationScheduled=!!subscription?.cancel_at_period_end||cancelAt!==null;
@@ -119,10 +120,11 @@ async function verifyPrice(client,config,plan){
 }
 function safeURL(value,host){let url;try{url=new URL(value)}catch{fail(503,'Invalid payment provider redirect.')};if(url.protocol!=='https:'||url.hostname!==host||url.username||url.password)fail(503,'Invalid payment provider redirect.');return url.href}
 export async function checkout(db,workspace,email,body,config,client,timestamp){
+ assertNamedUserTerms(body);
  if(body.acceptTerms!==true||body.termsVersion!==(config.termsVersion||TERMS_VERSION))fail(400,'Review and accept the current subscription terms first.');
  const plan=config.plans?selectPlan(config,body.plan):null;
  if(config.plans&&!plan)fail(400,'Choose an available Solo or Team plan.');
- if(plan){const business=await db.prepare('SELECT document FROM workspaces WHERE id=?').bind(workspace).first();const members=await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=? AND role='staff'").bind(workspace).first();if(!business||!fitsPlan(JSON.parse(business.document),members.n,plan))fail(409,'Existing staff records or access exceed this plan. Keep your current plan and contact support before changing it.');}
+ if(plan){const business=await db.prepare('SELECT document FROM workspaces WHERE id=?').bind(workspace).first();const members=await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=? AND role='staff'").bind(workspace).first();if(!business||!fitsPlan(JSON.parse(business.document),members.n,plan,config.seatPolicy))fail(409,'Existing staff records or access exceed this plan. Keep your current plan and contact support before changing it.');}
  await verifyPrice(client,config,plan);
  let account=await customer(db,workspace,email,config,client,timestamp);
  const existing=await subscriptions(client,account.customer_id);

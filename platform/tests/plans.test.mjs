@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {billingConfig,startTrial,entitlement,checkout,PLAN_TERMS_VERSION} from '../server/subscriptions.mjs';
+import {NAMED_USER_TERMS_VERSION} from '../server/licensing.mjs';
 import {handle} from '../server/api.mjs';
 import {database,setup,fixtures,ORIGIN,fixed,customer} from './support/database.mjs';
 const env={QUENVIRA_BILLING_MODE:'test',STRIPE_RESTRICTED_KEY:'rk_test_fixture',STRIPE_WEBHOOK_SECRET:'whsec_fixture',STRIPE_PORTAL_CONFIGURATION:'bpc_fixture',QUENVIRA_SITE_ORIGIN:ORIGIN,QUENVIRA_TERMS_VERSION:PLAN_TERMS_VERSION,QUENVIRA_PLAN_CATALOG:'solo-team-v1',STRIPE_SOLO_PRICE_ID:'price_solo',STRIPE_TEAM_PRICE_ID:'price_team',QUENVIRA_TEAM_STAFF_LIMIT:'5'};
-const terms={acceptTerms:true,termsVersion:PLAN_TERMS_VERSION},stamp=fixed().toISOString(),time=fixed().getTime();
+const terms={acceptTerms:true,termsVersion:PLAN_TERMS_VERSION,acceptNamedUserTerms:true,namedUserTermsVersion:NAMED_USER_TERMS_VERSION},stamp=fixed().toISOString(),time=fixed().getTime();
 function provider(){
  let subs=[];const calls=[],sessions=new Map(),keys=new Map();
  return {calls,sessions,setSubs:s=>subs=s,invoices:{list:async()=>({data:[],has_more:false})},subscriptions:{list:async()=>({data:subs,has_more:false})},customers:{create:async()=>({id:'cus_plan',livemode:false})},prices:{retrieve:async id=>({active:true,livemode:false,currency:'gbp',unit_amount:id==='price_solo'?799:1499,billing_scheme:'per_unit',tax_behavior:'inclusive',recurring:{interval:'month',interval_count:1,usage_type:'licensed'}})},checkout:{sessions:{retrieve:async id=>sessions.get(id),create:async(params,options)=>{calls.push(params);if(keys.has(options.idempotencyKey)){assert.deepEqual(params,keys.get(options.idempotencyKey).params);return keys.get(options.idempotencyKey).result}const result={id:'cs_'+sessions.size,status:'open',customer:'cus_plan',livemode:false,url:'https://checkout.stripe.com/c/pay/test',metadata:params.metadata};sessions.set(result.id,result);keys.set(options.idempotencyKey,{params,result});return result}}}};
@@ -55,8 +56,8 @@ test('larger bands have fixed decreasing per-person rates, no enterprise checkou
 });
 test('fifth independent staff sign-in is rejected and racing acceptance cannot exceed owner plus four',async()=>{
  for(const racing of [false,true]){const f=await fixture();try{const data=await fixtures(f.db,f.workspace);const invite=await call(f,'workspaces/'+f.workspace+'/invitations',{email:'worker@example.com',staffId:data.staffId});assert.equal(invite.status,201);
- for(let i=0;i<(racing?3:4);i++)f.db.sqlite.prepare("INSERT INTO memberships VALUES (?,?,'staff',?)").run(f.workspace,'member'+i,data.staffId);
- if(racing)f.db.beforeBatch=()=>f.db.sqlite.prepare("INSERT INTO memberships VALUES (?,?,'staff',?)").run(f.workspace,'racer',data.staffId);
+ for(let i=0;i<(racing?3:4);i++)f.db.sqlite.prepare("INSERT INTO memberships VALUES (?,?,'staff',?)").run(f.workspace,'member'+i,'seat-'+i);
+ if(racing)f.db.beforeBatch=()=>f.db.sqlite.prepare("INSERT INTO memberships VALUES (?,?,'staff',?)").run(f.workspace,'racer','seat-race');
  const result=await call(f,'invitations/accept',{token:invite.body.token},'worker');assert.notEqual(result.status,200);assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM memberships WHERE role='staff'").get().n,4);assert.equal(f.db.sqlite.prepare("SELECT accepted_by FROM invitations").get().accepted_by,null);
  }finally{f.db.sqlite.close()}}
 });

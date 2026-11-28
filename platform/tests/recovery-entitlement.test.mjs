@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {handle} from '../server/api.mjs';
 import {PLAN_TERMS_VERSION} from '../server/subscriptions.mjs';
+import {NAMED_USER_TERMS_VERSION} from '../server/licensing.mjs';
 import {database,ORIGIN,fixed,customer} from './support/database.mjs';
 
 const env={QUENVIRA_BILLING_MODE:'test',STRIPE_RESTRICTED_KEY:'rk_test_fixture',STRIPE_WEBHOOK_SECRET:'whsec_fixture',STRIPE_PORTAL_CONFIGURATION:'bpc_fixture',QUENVIRA_SITE_ORIGIN:ORIGIN,QUENVIRA_TERMS_VERSION:PLAN_TERMS_VERSION,QUENVIRA_PLAN_CATALOG:'solo-team-v1',STRIPE_SOLO_PRICE_ID:'price_solo',STRIPE_TEAM_PRICE_ID:'price_team'};
@@ -11,7 +12,7 @@ const headers=user=>({'oai-authenticated-user-id':user,'oai-authenticated-user-e
 async function get(db,ws,user,provider){const r=await handle(new Request(`${ORIGIN}/api/quenvira/workspaces/${ws}`,{headers:headers(user)}),db,options(db,provider));return {status:r.status,body:await r.json()}}
 async function send(db,ws,path,body,user,provider){const r=await handle(new Request(`${ORIGIN}/api/quenvira/workspaces/${ws}/${path}`,{method:body===undefined?'GET':'POST',headers:{...headers(user),...(body===undefined?{}:{origin:ORIGIN,'content-type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)}),db,options(db,provider));return {status:r.status,body:await r.json()}}
 async function workspace(db,provider){
- const r=await handle(new Request(`${ORIGIN}/api/quenvira/workspaces`,{method:'POST',headers:{...headers('alice'),origin:ORIGIN,'content-type':'application/json'},body:JSON.stringify({name:'Fictional Recovery Co'})}),db,options(db,provider));
+ const r=await handle(new Request(`${ORIGIN}/api/quenvira/workspaces`,{method:'POST',headers:{...headers('alice'),origin:ORIGIN,'content-type':'application/json'},body:JSON.stringify({name:'Fictional Recovery Co',acceptNamedUserTerms:true,namedUserTermsVersion:NAMED_USER_TERMS_VERSION})}),db,options(db,provider));
  assert.equal(r.status,201);return (await r.json()).workspaceId;
 }
 async function command(db,ws,action,data,user='alice',provider){

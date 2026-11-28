@@ -1,6 +1,25 @@
 # Quenvira engineering release status
 
-## Current release candidate — 28 November 2026
+## Subscription protection update — 28 November 2026
+
+Status: **isolated engineering verification; NO-GO for commercial launch.** Added
+named-user acceptance evidence, one-identity-per-staff-seat enforcement, atomic invitation
+seat reservation, manager security review, bounded pseudonymous risk signals, CCS
+administrator case review/restriction, and Worker-boundary security-header wrapping.
+Migration `0005_named_user_protection.sql` is local only.
+
+Verified: platform **330 passed**, root **59 passed**, ESLint zero warnings, TypeScript
+passed, production build passed, `db:verify` reports **6 migrations and 17 required
+tables** with foreign-key/quick checks OK. The local built Worker returned baseline
+headers on pages, redirects, API errors, MCP and assets. No hosted, production, Stripe,
+D1/R2, customer-email or real-data acceptance is claimed.
+
+The existing legacy staff-slot policy remains the default. The proposed owner-inclusive
+policy is implemented behind `QUENVIRA_SEAT_POLICY=owner-inclusive` and requires owner
+approval; existing records are not deleted, downgraded or charged when that changes.
+See `launch/SUBSCRIPTION_PROTECTION_2026-11-28.md`.
+
+## Previous release candidate — 28 November 2026 (superseded by the subscription-protection update)
 
 Status: **engineering release candidate for isolated review and private staging; NO-GO
 for commercial launch or real customer data.** Reviewed code head

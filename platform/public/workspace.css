@@ -30,3 +30,4 @@
 
 /* Durable Solo and Team workflow panels */
 .feature-panel{background:#fff;border:1px solid #dce6e0;border-radius:14px;padding:20px;margin:16px 0}.feature-panel p{overflow-wrap:anywhere}.job-photo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}.job-photo-grid figure{margin:0}.job-photo-grid img{display:block;width:100%;height:180px;object-fit:contain;background:#edf3ef;border-radius:10px}.job-photo-grid figcaption{overflow-wrap:anywhere;margin:8px 0}.job-photos{border-block:1px solid #dce6e0;padding:16px 0;margin:20px 0}.feature-panel fieldset{min-width:0}@media(max-width:600px){.feature-panel{padding:16px}.job-photo-grid{grid-template-columns:1fr}}
+.licence-notice{border-left:3px solid var(--accent, #2d6a4f);padding:.65rem .8rem;margin:.8rem 0;background:#f4f8f5;font-size:.92rem}.licence-notice label{display:block;margin-top:.45rem;font-weight:600}

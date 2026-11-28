@@ -12,7 +12,9 @@ import {saveSupplier,issueInvoice,creditInvoice,assertFinancialRestore} from './
 import * as D from './domain.mjs';
 import {mayCreateWorkspace} from './enrollment.mjs';
 import {verifyIdentityProof} from './identity-proof.mjs';
-const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
+import {LicensingProblem,NAMED_USER_TERMS_VERSION,NAMED_USER_NOTICE,assertNamedUserTerms,recordNamedUserTerms,namedUserTermsAccepted,seatUsage,seatPolicy,riskPolicy,recordClientAndSignals,securityOverview,reviewCase,isCcsAdmin,adminCases,adminCase,activeRestriction,restrictedAccount} from './licensing.mjs';
+import {securityNotificationCatalog} from './security-notifications.mjs';
+const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"};
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers});
 class Problem extends Error{constructor(status,message){super(message);this.status=status}}
 const problem=(status,message)=>{throw new Problem(status,message)};
@@ -84,37 +86,51 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
   }
   if(path.length===1&&path[0]==='session'&&request.method==='GET'){
    const result=await db.prepare('SELECT w.id, w.name, m.role FROM workspaces w JOIN memberships m ON m.workspace_id = w.id WHERE m.user_id = ? ORDER BY w.created_at').bind(user).all();
-   return json({user:{id:user,email},workspaces:result.results,today:asOf,documentMode:config?.mode==='live'?'live':'test',canCreateWorkspace:mayCreateWorkspace(email,pilotEmails)||!!config?.selfServe,...(config?{termsVersion:config.termsVersion||TERMS_VERSION,termsUrl:config.plans?'/subscription-terms-solo-team.html':'/subscription-terms.html'}:{})});
+   return json({user:{id:user,email},workspaces:result.results,today:asOf,documentMode:config?.mode==='live'?'live':'test',canCreateWorkspace:mayCreateWorkspace(email,pilotEmails)||!!config?.selfServe,namedUserTermsVersion:NAMED_USER_TERMS_VERSION,namedUserTermsNotice:NAMED_USER_NOTICE,...(config?{termsVersion:config.termsVersion||TERMS_VERSION,termsUrl:config.plans?'/subscription-terms-solo-team.html':'/subscription-terms.html'}:{})});
   }
   if(path.join('/')==='invitations/accept'&&request.method==='POST'){
    const body=await readBody(request);if(typeof body.token!=='string'||!/^[a-f0-9-]{72}$/.test(body.token))problem(400,'Invalid invitation.');
    const hash=await hashToken(body.token);
    const invitation=await db.prepare('SELECT * FROM invitations WHERE hash = ?').bind(hash).first();
    if(!invitation||invitation.email!==email.toLowerCase()||invitation.expires_at<=timestamp||(invitation.accepted_by&&invitation.accepted_by!==user))problem(403,'Invitation is unavailable for this account.');
+   if(await restrictedAccount(db,user))problem(403,'This account is restricted pending human review. Contact CCS to request review, reinstatement or an appeal.');
    let staffSeatLimit=2147483647;
    if(config?.plans){const access=await entitlement(db,invitation.workspace_id,config,await getClient(),Date.parse(timestamp));if(!access.canWrite||!access.staffAccess)problem(403,'This plan does not allow staff sign-in. Ask the manager to review the subscription.');staffSeatLimit=selectPlan(config,access.plan).maxStaffAccounts;}
    const {state}=await load(db,invitation.workspace_id);if(!state.staff.some(s=>s.id===invitation.staff_id&&s.active!==false))problem(409,'This staff record is no longer available.');
    const existing=await db.prepare('SELECT * FROM memberships WHERE workspace_id = ? AND user_id = ?').bind(invitation.workspace_id,user).first();
    if(existing&&(existing.role!=='staff'||existing.staff_id!==invitation.staff_id))problem(409,'This account already has a different membership.');
+   const seated=await db.prepare("SELECT user_id FROM memberships WHERE workspace_id=? AND role='staff' AND staff_id=?").bind(invitation.workspace_id,invitation.staff_id).first();
+   if(seated&&seated.user_id!==user)problem(409,'This named staff seat is already linked to another account. Each named user needs their own seat.');
    const seats=await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=? AND role='staff'").bind(invitation.workspace_id).first();
    if(!existing&&seats.n>=staffSeatLimit)problem(409,LARGE_TEAM_MESSAGE);
    await db.batch([
     db.prepare("INSERT OR IGNORE INTO memberships (workspace_id,user_id,role,staff_id) SELECT workspace_id,?,'staff',staff_id FROM invitations WHERE hash = ? AND email = ? AND expires_at > ? AND (accepted_by IS NULL OR accepted_by = ?) AND (EXISTS (SELECT 1 FROM memberships WHERE workspace_id=invitations.workspace_id AND user_id=?) OR (SELECT COUNT(*) FROM memberships WHERE workspace_id=invitations.workspace_id AND role='staff') < ?)").bind(user,hash,email.toLowerCase(),timestamp,user,user,staffSeatLimit),
-    db.prepare('UPDATE invitations SET accepted_by = ? WHERE hash = ? AND accepted_by IS NULL AND EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ? AND user_id = ? AND staff_id = ?)').bind(user,hash,invitation.workspace_id,user,invitation.staff_id)
+    db.prepare('UPDATE invitations SET accepted_by = ? WHERE hash = ? AND accepted_by IS NULL AND EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ? AND user_id = ? AND staff_id = ?)').bind(user,hash,invitation.workspace_id,user,invitation.staff_id),
+    db.prepare("INSERT INTO seat_events (id,workspace_id,staff_id,user_id,action,created_at) SELECT ?,?,?,?, 'accepted',? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role='staff' AND staff_id=?)").bind(id(),invitation.workspace_id,invitation.staff_id,user,timestamp,invitation.workspace_id,user,invitation.staff_id)
    ]);
    await membership(db,invitation.workspace_id,user);return json({workspaceId:invitation.workspace_id});
   }
   if(path.length===1&&path[0]==='workspaces'&&request.method==='POST'){
    const body=await readBody(request);if(typeof body.name!=='string'||!body.name.trim()||body.name.length>100)problem(400,'Business name must be 1–100 characters.');
    if(!mayCreateWorkspace(email,pilotEmails)&&!config?.selfServe)problem(403,'New business workspaces are currently invitation-only. Explore the public demo or contact ccscreativetech@gmail.com to request pilot access.');
-   if(config?.mode==='live')assertServiceTerms(body,config.termsVersion);
+   if(config){assertNamedUserTerms(body);if(config.mode==='live')assertServiceTerms(body,config.termsVersion)}
    // Stable per-user creation ID makes retries create at most one initial workspace.
    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(user));
    const workspace='w-'+Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
    await db.batch([
     db.prepare('INSERT OR IGNORE INTO workspaces (id,name,revision,document,created_at,updated_at) VALUES (?,?,0,?,?,?)').bind(workspace,body.name.trim(),JSON.stringify(empty()),timestamp,timestamp),
     db.prepare("INSERT OR IGNORE INTO memberships (workspace_id,user_id,role,staff_id) VALUES (?,?,'manager',NULL)").bind(workspace,user)
-   ]);if(config)await startTrial(db,workspace,timestamp);if(config?.mode==='live')await acceptServiceTerms(db,workspace,user,body,timestamp,config.termsVersion);return json({workspaceId:workspace},201);
+   ]);if(config)await startTrial(db,workspace,timestamp);if(config?.mode==='live')await acceptServiceTerms(db,workspace,user,body,timestamp,config.termsVersion);if(config)await recordNamedUserTerms(db,workspace,user,body,timestamp);return json({workspaceId:workspace},201);
+  }
+  if(path[0]==='admin'&&path[1]==='security'){
+   if(!isCcsAdmin(user,email,billingEnv))problem(403,'CCS administrator access required.');
+   if(path.length===3&&path[2]==='cases'&&request.method==='GET'){
+    const status=url.searchParams.get('status');return json(await adminCases(db,{status:status?[status]:undefined,limit:url.searchParams.get('limit')}));
+   }
+   if(path.length===4&&path[2]==='cases'&&request.method==='POST'){
+    const body=await readBody(request);return json(await adminCase(db,path[3],body,{userId:user},timestamp));
+   }
+   problem(404,'Route not found.');
   }
   if(path.length<2||path[0]!=='workspaces')problem(404,'Route not found.');
   const workspace=path[1],m=await membership(db,workspace,user);
@@ -123,15 +139,33 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
   let planAccess;
   const access=async()=>planAccess||(planAccess=await entitlement(db,workspace,config,await getClient(),Date.parse(timestamp)));
   if(config?.plans&&m.role==='staff'&&!(await access()).staffAccess)problem(403,'Staff access is unavailable on this plan. Ask your manager to review the subscription.');
+  if(m.role==='staff'){const restriction=await activeRestriction(db,workspace,user)||await restrictedAccount(db,user);if(restriction)problem(403,'This account is restricted pending human review. Records have not been deleted. Contact CCS to request review, reinstatement or an appeal.')}
+  try{await recordClientAndSignals(db,{workspace,userId:user,staffId:m.staff_id,request,timestamp,policy:riskPolicy(billingEnv)})}catch(e){if(e instanceof LicensingProblem)throw e}
   if(path.length===3&&path[2]==='subscription'){
    manager(m);
-   if(request.method==='GET')return json(config?{enabled:true,mode:config.mode,...(config.plans?{plans:publicPlans(config)}:{}),termsVersion:config.termsVersion||TERMS_VERSION,...await billingReview(db,workspace),termsAccepted:await serviceTermsAccepted(db,workspace,config.termsVersion),...await entitlement(db,workspace,config,await getClient(),Date.parse(timestamp))}:{enabled:false,status:'pilot',canWrite:true});
+   if(request.method==='GET'){if(!config)return json({enabled:false,status:'pilot',canWrite:true});const current=await entitlement(db,workspace,config,await getClient(),Date.parse(timestamp));const plan=selectPlan(config,current.plan);const pending=await db.prepare('SELECT COUNT(*) AS n FROM invitations WHERE workspace_id=? AND expires_at>? AND accepted_by IS NULL').bind(workspace,timestamp).first();return json({enabled:true,mode:config.mode,namedUserTermsVersion:NAMED_USER_TERMS_VERSION,namedUserTermsNotice:NAMED_USER_NOTICE,namedUserTermsAccepted:await namedUserTermsAccepted(db,workspace),...(config.plans?{plans:publicPlans(config)}:{}),termsVersion:config.termsVersion||TERMS_VERSION,...await billingReview(db,workspace),termsAccepted:await serviceTermsAccepted(db,workspace,config.termsVersion),...current,seats:seatUsage(state,plan,pending?.n||0,seatPolicy(billingEnv))})}
    const body=await readBody(request);
    if(!config)problem(503,'Subscriptions are not activated.');
-   if(body.action==='accept-terms'){assertServiceTerms(body,config.termsVersion);await startTrial(db,workspace,timestamp);return json(await acceptServiceTerms(db,workspace,user,body,timestamp,config.termsVersion))}
-   if(body.action==='checkout')return json(await checkout(db,workspace,email,body,config,await getClient(),timestamp));
+   if(body.action==='accept-terms'){assertServiceTerms(body,config.termsVersion);assertNamedUserTerms(body);await startTrial(db,workspace,timestamp);const accepted=await acceptServiceTerms(db,workspace,user,body,timestamp,config.termsVersion);await recordNamedUserTerms(db,workspace,user,body,timestamp);return json(accepted)}
+   if(body.action==='checkout'){assertNamedUserTerms(body);const result=await checkout(db,workspace,email,body,config,await getClient(),timestamp);await recordNamedUserTerms(db,workspace,user,body,timestamp);return json(result)}
    if(body.action==='portal')return json(await portal(db,workspace,config,await getClient()));
    problem(400,'Unknown subscription action.');
+  }
+  if(path.length===3&&path[2]==='security'){
+   manager(m);
+   let current={canWrite:true,plan:null},providerUnavailable=false;
+   if(config){try{current=await access()}catch(e){if(!(e instanceof SubscriptionProblem))throw e;current={canWrite:false,status:'provider_unavailable',plan:null};providerUnavailable=true}}
+   const plan=config?selectPlan(config,current.plan):null;
+   const pending=await db.prepare('SELECT COUNT(*) AS n FROM invitations WHERE workspace_id=? AND expires_at>? AND accepted_by IS NULL').bind(workspace,timestamp).first();
+   if(request.method==='GET'){
+    seatPolicy(billingEnv);
+    const overview=await securityOverview(db,workspace,{state,plan,pendingInvitations:pending?.n||0,policy:seatPolicy(billingEnv),now:new Date(timestamp),env:billingEnv});
+    return json({...overview,providerUnavailable,subscription:current,namedUserTermsVersion:NAMED_USER_TERMS_VERSION,namedUserTermsNotice:NAMED_USER_NOTICE,namedUserTermsAccepted:config?await namedUserTermsAccepted(db,workspace):null,notifications:securityNotificationCatalog(),recovery:{signOutPath:'/signout-with-chatgpt?return_to=%2F',support:'mailto:ccscreativetech@gmail.com'}});
+   }
+   const body=await readBody(request);
+   if(body.action==='review-case')return json(await reviewCase(db,workspace,{userId:user},{...body,action:body.caseAction||body.reviewAction},timestamp));
+   if(body.action==='accept-named-user-terms'){const result=await recordNamedUserTerms(db,workspace,user,body,timestamp);return json(result)}
+   problem(400,'Unknown security action.');
   }
   // An expired subscription keeps read/export, revocation and deletion paths.
   // Paid workflow mutations require a fresh authoritative provider check.
@@ -182,17 +216,23 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
     const revoked=await db.batch([
      db.prepare("DELETE FROM memberships WHERE workspace_id = ? AND role = 'staff' AND staff_id = ? AND user_id IN (SELECT accepted_by FROM invitations WHERE workspace_id = ? AND staff_id = ? AND email = ?) AND EXISTS (SELECT 1 FROM memberships AS authority WHERE authority.workspace_id = ? AND authority.user_id = ? AND authority.role = 'manager')").bind(workspace,invite.staff_id,workspace,invite.staff_id,invite.email,workspace,user),
      db.prepare("DELETE FROM invitations WHERE workspace_id = ? AND staff_id = ? AND email = ? AND EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ? AND user_id = ? AND role = 'manager')").bind(workspace,invite.staff_id,invite.email,workspace,user),
-     db.prepare("INSERT INTO events (workspace_id,id,user_id,action,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ? AND user_id = ? AND role = 'manager') RETURNING id").bind(workspace,id(),user,'member.revoke',timestamp,workspace,user)
+     db.prepare("INSERT INTO events (workspace_id,id,user_id,action,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ? AND user_id = ? AND role = 'manager') RETURNING id").bind(workspace,id(),user,'member.revoke',timestamp,workspace,user),
+    db.prepare("INSERT INTO seat_events (id,workspace_id,staff_id,user_id,action,created_at) SELECT ?,?,?,?, 'revoked',? WHERE EXISTS (SELECT 1 FROM events WHERE workspace_id=? AND action='member.revoke' AND user_id=? AND created_at=?)").bind(id(),workspace,invite.staff_id,user,timestamp,workspace,user,timestamp)
     ]);if(!revoked[2].results?.length)problem(403,'Manager access changed. Reload before editing.');return json({revoked:true});
    }
    if(config?.plans&&!(await access()).staffAccess)problem(403,'Solo is for the owner only. Choose Team before inviting staff.');
    if(typeof body.email!=='string'||body.email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)||!state.staff.some(s=>s.id===body.staffId&&s.active!==false))problem(400,'Choose a staff member and valid account email.');
    const pending=await db.prepare('SELECT COUNT(*) AS n FROM invitations WHERE workspace_id = ? AND expires_at > ? AND accepted_by IS NULL').bind(workspace,timestamp).first();if(pending.n>=20)problem(429,'Revoke unused invitations before creating more.');
+   let reservation=null;
+   if(config){const policy=seatPolicy(billingEnv),plan=selectPlan(config,(await access()).plan),usage=seatUsage(state,plan,pending.n,policy);if(!plan)problem(409,'A current plan is required before inviting staff.');if(usage.availableForInvite!==null&&usage.availableForInvite<=0)problem(409,'Your named-user allowance has no unreserved seats. Choose a larger approved plan or deactivate an unused profile before inviting another person.');reservation={policy,limit:policy.ownerConsumesSeat?plan.maxPeople:plan.maxStaff,ownerOffset:policy.ownerConsumesSeat?1:0}}
+   const seatClause=reservation?` AND ((SELECT COUNT(*) FROM workspaces w,json_each(w.document,'$.staff') s WHERE w.id=? AND COALESCE(json_extract(s.value,'$.active'),1)=1)+${reservation.ownerOffset}+(SELECT COUNT(*) FROM invitations WHERE workspace_id=? AND expires_at > ? AND accepted_by IS NULL)) < ?`:'';
+   const seatBinds=reservation?[workspace,workspace,timestamp,reservation.limit]:[];
    const token=id()+id(),hash=await hashToken(token),expiresAt=new Date(new Date(timestamp).getTime()+7*86400000).toISOString();
    const invited=await db.batch([
-    db.prepare("INSERT INTO invitations (hash,workspace_id,email,staff_id,expires_at,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ? AND user_id = ? AND role = 'manager') AND (SELECT COUNT(*) FROM invitations WHERE workspace_id = ? AND expires_at > ? AND accepted_by IS NULL) < 20 AND EXISTS (SELECT 1 FROM workspaces w,json_each(w.document,'$.staff') s WHERE w.id=? AND json_extract(s.value,'$.id')=? AND COALESCE(json_extract(s.value,'$.active'),1)=1) RETURNING hash").bind(hash,workspace,body.email.toLowerCase(),body.staffId,expiresAt,timestamp,workspace,user,workspace,timestamp,workspace,body.staffId),
-    db.prepare('INSERT INTO events (workspace_id,id,user_id,action,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM invitations WHERE workspace_id = ? AND hash = ?)').bind(workspace,id(),user,'member.invite',timestamp,workspace,hash)
-   ]);if(!invited[0].results?.length){manager(await membership(db,workspace,user));const fresh=await load(db,workspace);if(!fresh.state.staff.some(s=>s.id===body.staffId&&s.active!==false))problem(409,'This staff profile is no longer active. Reload before creating a link.');problem(429,'Revoke unused invitations before creating more.');}return json({token,expiresAt},201);
+    db.prepare("INSERT INTO invitations (hash,workspace_id,email,staff_id,expires_at,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ? AND user_id = ? AND role = 'manager') AND (SELECT COUNT(*) FROM invitations WHERE workspace_id = ? AND expires_at > ? AND accepted_by IS NULL) < 20 AND EXISTS (SELECT 1 FROM workspaces w,json_each(w.document,'$.staff') s WHERE w.id=? AND json_extract(s.value,'$.id')=? AND COALESCE(json_extract(s.value,'$.active'),1)=1)"+seatClause+" RETURNING hash").bind(hash,workspace,body.email.toLowerCase(),body.staffId,expiresAt,timestamp,workspace,user,workspace,timestamp,workspace,body.staffId,...seatBinds),
+    db.prepare('INSERT INTO events (workspace_id,id,user_id,action,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM invitations WHERE workspace_id = ? AND hash = ?)').bind(workspace,id(),user,'member.invite',timestamp,workspace,hash),
+    db.prepare("INSERT INTO seat_events (id,workspace_id,staff_id,user_id,action,created_at) SELECT ?,?,?,?, 'invited',? WHERE EXISTS (SELECT 1 FROM invitations WHERE workspace_id=? AND hash=?)").bind(id(),workspace,body.staffId,user,timestamp,workspace,hash)
+   ]);if(!invited[0].results?.length){manager(await membership(db,workspace,user));const fresh=await load(db,workspace);if(!fresh.state.staff.some(s=>s.id===body.staffId&&s.active!==false))problem(409,'This staff profile is no longer active. Reload before creating a link.');if(config){const freshPlan=selectPlan(config,(await access()).plan),freshPending=await db.prepare('SELECT COUNT(*) AS n FROM invitations WHERE workspace_id = ? AND expires_at > ? AND accepted_by IS NULL').bind(workspace,timestamp).first(),freshUsage=seatUsage(fresh.state,freshPlan,freshPending.n,seatPolicy(billingEnv));if(freshUsage.availableForInvite!==null&&freshUsage.availableForInvite<=0)problem(409,'Your named-user allowance has no unreserved seats. Choose a larger approved plan or deactivate an unused profile before inviting another person.')}problem(429,'Revoke unused invitations before creating more.');}return json({token,expiresAt},201);
   }
   if(path.length===3&&path[2]==='backups'&&request.method==='GET'){
    manager(m);const result=await db.prepare('SELECT revision, created_at FROM history WHERE workspace_id = ? ORDER BY revision DESC LIMIT 20').bind(workspace).all();return json({backups:result.results});
@@ -287,7 +327,7 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
    }
   }catch(e){if(e instanceof Problem||e instanceof EmailProblem)throw e;if(e.backupStorage)problem(503,e.message);problem(/Manager|not assigned/.test(e.message)?403:400,e.message)}
   if(['job.save','job.series','job.update','quote.action'].includes(body.action))F.assignmentNotifications(state,before);
-  if(config?.plans&&!recovery&&!(body.action==='staff.active'&&data.active===false)){const a=await access(),plan=selectPlan(config,a.plan);const members=await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=? AND role='staff'").bind(workspace).first();if(!plan||!fitsPlan(state,members.n,plan))problem(409,plan?.staffAccess?LARGE_TEAM_MESSAGE:'Solo includes one owner-operator. Choose Team before adding more people. No records were changed.');}
+  if(config?.plans&&!recovery&&!(body.action==='staff.active'&&data.active===false)){const a=await access(),plan=selectPlan(config,a.plan);const members=await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=? AND role='staff'").bind(workspace).first();if(!plan||!fitsPlan(state,members.n,plan,seatPolicy(billingEnv)))problem(409,plan?.staffAccess?LARGE_TEAM_MESSAGE:'Solo includes one owner-operator. Choose Team before adding more people. No records were changed.');}
   if(!D.validateState(state))problem(400,'Operation would create invalid records.');
   const document=JSON.stringify(state);if(new TextEncoder().encode(document).byteLength>524288)problem(413,'Workspace storage limit reached. Export your records and contact support.');
   const reply={revision:row.revision+1,result};
@@ -298,6 +338,7 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
    db.prepare('INSERT INTO events (workspace_id,id,user_id,action,created_at) SELECT id,?,?,?,? FROM workspaces WHERE id = ? AND last_operation = ?').bind(body.requestId,user,body.action,timestamp,workspace,body.requestId),
    db.prepare('DELETE FROM history WHERE workspace_id = ? AND revision < ?').bind(workspace,Math.max(0,row.revision-19))
   ];
+  if(body.action==='staff.active')statements.push(db.prepare("INSERT INTO seat_events (id,workspace_id,staff_id,user_id,action,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=? AND last_operation=?)").bind(id(),workspace,data.id,user,data.active?'activated':'deactivated',timestamp,workspace,body.requestId));
   if(body.action==='staff.active'&&data.active===false){
    // Only the winning revision may revoke links. A competing/stale command or
    // database failure must not partially deactivate a person or remove access.
@@ -317,6 +358,6 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
   // Record bounded provider diagnostics, never the request, headers or key.
   const diagnostic=stripeFailureDiagnostic(e);
   if(diagnostic)console.error('Quenvira Stripe request failed',JSON.stringify(diagnostic));
-  return json({error:e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem?e.message:'Service temporarily unavailable.',code:e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem?e.status:503},e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem?e.status:503)
+  return json({error:e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem||e instanceof LicensingProblem?e.message:'Service temporarily unavailable.',code:e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem||e instanceof LicensingProblem?e.status:503},e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem||e instanceof LicensingProblem?e.status:503)
  }
 }

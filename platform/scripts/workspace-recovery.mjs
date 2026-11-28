@@ -9,16 +9,24 @@ export const tables={
  operations:['workspace_id','id','user_id','response','created_at'],
  events:['workspace_id','id','user_id','action','created_at'],
  invitations:['hash','workspace_id','email','staff_id','expires_at','accepted_by','created_at'],
- subscription_accounts:['workspace_id','trial_end','customer_id','checkout_id','checkout_generation','terms_version','terms_accepted_at'],
+ subscription_accounts:['workspace_id','trial_end','customer_id','checkout_id','checkout_generation','terms_version','terms_accepted_at','named_user_terms_version','named_user_terms_accepted_at','named_user_terms_accepted_by'],
  subscription_events:['id','workspace_id','type','received_at'],
  invoice_outbox:['id','workspace_id','invoice_id','mode','payload','status','attempts','provider_id','first_attempt_at','next_attempt_at','lease_token','lease_until','last_error','created_at','updated_at'],
  invoice_email_events:['id','workspace_id','outbox_id','status','created_at'],
- command_attempts:['workspace_id','user_id','window_start','count']
+ command_attempts:['workspace_id','user_id','window_start','count'],
+ account_clients:['workspace_id','user_id','staff_id','client_hash','network_hash','device_label','region','first_seen','last_seen','request_count'],
+ security_signals:['id','workspace_id','user_id','staff_id','kind','severity','summary','client_hash','network_hash','region','created_at'],
+ security_cases:['id','workspace_id','subject_user_id','subject_staff_id','kind','severity','status','summary','evidence','created_at','updated_at','reviewed_by','resolution','resolved_at'],
+ security_case_actions:['id','case_id','workspace_id','actor_user_id','action','note','created_at'],
+ seat_events:['id','workspace_id','staff_id','user_id','action','created_at'],
+ account_restrictions:['id','workspace_id','user_id','status','reason','case_id','created_by','created_at','lifted_by','lifted_at','appeal']
 };
 const maximum=20*1024*1024;
-const legacyTables=Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('subscription_')&&!name.startsWith('invoice_')&&name!=='command_attempts'));
-const v2Tables=Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('invoice_')&&name!=='command_attempts'));
-const snapshotTables=snapshot=>snapshot?.format==='quenvira-logical-backup-v1'?legacyTables:snapshot?.format==='quenvira-logical-backup-v2'?v2Tables:tables;
+const securityTables=new Set(['account_clients','security_signals','security_cases','security_case_actions','seat_events','account_restrictions']);
+const legacyTables=Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('subscription_')&&!name.startsWith('invoice_')&&name!=='command_attempts'&&!securityTables.has(name)));
+const v2Tables={...Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('invoice_')&&name!=='command_attempts'&&!securityTables.has(name))),subscription_accounts:['workspace_id','trial_end','customer_id','checkout_id','checkout_generation','terms_version','terms_accepted_at']};
+const v3LegacyTables={...v2Tables,invoice_outbox:['id','workspace_id','invoice_id','mode','payload','status','attempts','provider_id','first_attempt_at','next_attempt_at','lease_token','lease_until','last_error','created_at','updated_at'],invoice_email_events:['id','workspace_id','outbox_id','status','created_at'],command_attempts:['workspace_id','user_id','window_start','count']};
+const snapshotTables=snapshot=>{if(snapshot?.format==='quenvira-logical-backup-v1')return legacyTables;if(snapshot?.format==='quenvira-logical-backup-v2')return v2Tables;if(snapshot?.format==='quenvira-logical-backup-v3')return Object.hasOwn(snapshot.tables||{},'security_cases')?tables:v3LegacyTables;return tables};
 function validate(snapshot){
  if(!snapshot||!['quenvira-logical-backup-v1','quenvira-logical-backup-v2','quenvira-logical-backup-v3'].includes(snapshot.format)||typeof snapshot.createdAt!=='string'||!Number.isFinite(Date.parse(snapshot.createdAt))||!snapshot.tables||Object.keys(snapshot.tables).sort().join()!==Object.keys(snapshotTables(snapshot)).sort().join())throw Error('Unsupported or incomplete backup.');
  for(const [table,columns]of Object.entries(snapshotTables(snapshot))){
@@ -63,7 +71,7 @@ export function restoreIntoEmptyDatabase(sqlite,snapshot){
   for(const table of Object.keys(tables))if(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n!==0)throw Error('Restore requires an empty isolated database.');
   for(const [table,columns]of Object.entries(snapshotTables(snapshot))){
    const insert=sqlite.prepare(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(()=>'?').join(',')})`);
-   for(const row of snapshot.tables[table])insert.run(...columns.map(c=>row[c]));
+   for(const row of snapshot.tables[table])insert.run(...columns.map(c=>row[c]??null));
   }
   sqlite.prepare("UPDATE invoice_outbox SET status='review',lease_token=NULL,lease_until=NULL,last_error='Restored email requires provider reconciliation.' WHERE status IN ('queued','retry','sending')").run();
   if(sqlite.prepare('PRAGMA foreign_key_check').all().length||sqlite.prepare('PRAGMA quick_check').get().quick_check!=='ok')throw Error('Restored database failed integrity checks.');

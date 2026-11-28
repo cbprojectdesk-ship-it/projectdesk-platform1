@@ -263,7 +263,7 @@ test('staff UI saves own availability, requests leave and reads only their notif
 });
 
 test('staged Solo/Team chooser shows exact prices and sends elected plan and current terms without old price',async()=>{
- const db=database();try{await setup(db);const h=await browserAdapter(db);h.control.billingResponse={enabled:true,mode:'test',status:'trial',canWrite:true,canCheckout:true,termsVersion:'2026-10-30',plans:[{id:'solo',name:'Solo',amount:799,maxStaff:1,staffAccess:false},{id:'team',name:'Team',amount:1499,maxStaff:5,maxPeople:5,maxStaffAccounts:4,staffAccess:true}]};await h.ui.act('subscription');const html=h.elements.get('#modal').innerHTML;assert.match(html,/£7.99/);assert.match(html,/£14.99/);assert.match(html,/name="plan" required/);assert.match(html,/subscription-terms-solo-team.html/);assert.doesNotMatch(html,/£19/);assert.match(html,/Above twenty people, request a tailored quote/);assert.match(html,/including the owner/);await h.submit('subscription',{acceptTerms:'yes',plan:'solo',termsVersion:'2026-10-30'});assert.equal(h.control.billingBody.plan,'solo');assert.equal(h.control.billingBody.termsVersion,'2026-10-30');assert.equal(h.control.redirectedURL,'https://checkout.stripe.com/c/pay/test');}finally{db.sqlite.close()}
+ const db=database();try{await setup(db);const h=await browserAdapter(db);h.control.billingResponse={enabled:true,mode:'test',status:'trial',canWrite:true,canCheckout:true,termsVersion:'2026-10-30',plans:[{id:'solo',name:'Solo',amount:799,maxStaff:1,staffAccess:false},{id:'team',name:'Team',amount:1499,maxStaff:5,maxPeople:5,maxStaffAccounts:4,staffAccess:true}]};await h.ui.act('subscription');const html=h.elements.get('#modal').innerHTML;assert.match(html,/£7.99/);assert.match(html,/£14.99/);assert.match(html,/name="plan" required/);assert.match(html,/subscription-terms-solo-team.html/);assert.doesNotMatch(html,/£19/);assert.match(html,/Above twenty people, request a tailored quote/);assert.match(html,/including the owner/);assert.match(html,/licensed per named user/);assert.match(html,/acceptNamedUserTerms/);await h.submit('subscription',{acceptTerms:'yes',plan:'solo',termsVersion:'2026-10-30',acceptNamedUserTerms:'yes',namedUserTermsVersion:'2026-11-28'});assert.equal(h.control.billingBody.plan,'solo');assert.equal(h.control.billingBody.termsVersion,'2026-10-30');assert.equal(h.control.billingBody.acceptNamedUserTerms,true);assert.equal(h.control.billingBody.namedUserTermsVersion,'2026-11-28');assert.equal(h.control.redirectedURL,'https://checkout.stripe.com/c/pay/test');}finally{db.sqlite.close()}
 });
 
 test('manager can deactivate and reactivate profiles through the team UI while inactive assignments stay unavailable',async()=>{
@@ -272,5 +272,13 @@ test('manager can deactivate and reactivate profiles through the team UI while i
  h.ui.formJob();assert.ok(!h.elements.get('#modal').innerHTML.includes(`value="${f.staffId}"`));
  await h.ui.act('staff-active',f.staffId);assert.equal(h.ui.data().state.staff[0].active,true);
  db.sqlite.prepare("INSERT INTO memberships VALUES (?,?,'staff',?)").run(w,'worker',f.staffId);const staff=await browserAdapter(db,'worker');await assert.rejects(staff.ui.act('staff-active',f.staffId),/Manager access/);
+ }finally{db.sqlite.close()}
+});
+
+
+test('manager can review named-user seats and advisory security cases without automatic enforcement',async()=>{
+ const db=database();try{const w=await setup(db),h=await browserAdapter(db);const at=new Date().toISOString();db.sqlite.prepare("INSERT INTO security_cases (id,workspace_id,subject_user_id,subject_staff_id,kind,severity,status,summary,evidence,created_at,updated_at) VALUES ('case-ui',?,'alice',NULL,'suspected-sharing','medium','open','Fictional advisory case','{}',?,?)").run(w,at,at);
+ await h.ui.act('security');const html=h.elements.get('#modal').innerHTML;assert.match(html,/Named users/);assert.match(html,/Seats:/);assert.match(html,/Fictional advisory case/);assert.match(html,/No automatic suspension/);assert.match(html,/case-ui/);
+ await h.submit('security-case',{caseId:'case-ui',caseAction:'dismiss',note:'Fictional false positive'});assert.equal(db.sqlite.prepare('SELECT status FROM security_cases WHERE id=?').get('case-ui').status,'dismissed');
  }finally{db.sqlite.close()}
 });
