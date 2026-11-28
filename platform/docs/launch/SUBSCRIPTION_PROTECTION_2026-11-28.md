@@ -67,7 +67,7 @@ Run from `platform/`:
 
 | Check | Result |
 |---|---|
-| Platform suite | **330 passed, 0 failed** |
+| Platform suite | **331 passed, 0 failed** |
 | Browser acceptance (CI, Chromium/Firefox/WebKit, four viewports) | **144 passed** |
 | Root demonstration suite | **59 passed, 0 failed** |
 | ESLint | passed, zero warnings |
@@ -79,8 +79,7 @@ Run from `platform/`:
 The local built Worker probe returned baseline headers on `/`, static HTML, a `307`
 redirect, API `401`/`503` responses, MCP `405` and a static asset. The `/` response used a
 nonce CSP; static HTML used the strict `public/_headers` CSP. No hosted or production
-header, identity or D1/R2 acceptance is claimed. Final pushed head:
-`e225b609fc6abdf1de706079e72f1800bb788fb8`.
+header, identity or D1/R2 acceptance is claimed. The exact verified code head is recorded in the PR handover.
 
 ## Remaining owner decisions and access blockers
 

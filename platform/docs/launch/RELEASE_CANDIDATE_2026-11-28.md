@@ -13,8 +13,7 @@ atomic invitation seat reservation, manager/CCS security review, bounded pseudon
 client signals and Worker-boundary header wrapping. Current verification is **330 platform
 tests**, **59 root tests**, **144 browser acceptance cases** across Chromium/Firefox/WebKit
 and four viewports, six migrations/seventeen required tables, clean lint, TypeScript,
-production build and a local built-Worker header probe. Final pushed head:
-`e225b609fc6abdf1de706079e72f1800bb788fb8`. No production change
+production build and a local built-Worker header probe. The exact verified code head is recorded in the PR handover. No production change
 was made. The current legacy staff-slot enforcement remains the default; the proposed
 owner-inclusive policy is opt-in pending owner approval.
 
@@ -60,7 +59,7 @@ Run from `platform/` unless noted.
 
 | Check | Result |
 |---|---|
-| Platform suite (`npm test`) | **330 passed, 0 failed, 0 skipped** |
+| Platform suite (`npm test`) | **331 passed, 0 failed, 0 skipped** |
 | Root demonstration suite (`npm test` at repository root) | **59 passed, 0 failed** |
 | Syntax (`npm run check`) | passed |
 | ESLint (`npx eslint . --ignore-pattern dist --ignore-pattern .next`) | passed |

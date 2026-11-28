@@ -28,7 +28,7 @@ export async function recordNamedUserTerms(db,workspace,user,body,timestamp,vers
 // The existing approved catalogue counts active staff profiles plus the owner.
 // A pending invitation is shown as reserved capacity so managers cannot over-invite.
 export function seatUsage(state,plan,pendingInvitations=0,policy=seatPolicy()){
- const activeStaff=Array.isArray(state?.staff)?state.staff.filter(s=>s.active!==false).length:0;
+ const activeStaff=Array.isArray(state?.staff)?state.staff.filter(s=>s.active!==false&&s.id!==policy.ownerStaffId).length:0;
  const ownerSeats=policy.ownerConsumesSeat?1:0;
  const used=ownerSeats+activeStaff;
  const allowance=plan?(policy.ownerConsumesSeat?plan.maxPeople:plan.maxStaff):null;
@@ -36,6 +36,7 @@ export function seatUsage(state,plan,pendingInvitations=0,policy=seatPolicy()){
  return {
   policy:policy.id,
   ownerSeats,
+  ...(policy.ownerStaffId?{ownerStaffId:policy.ownerStaffId}:{}),
   activeStaff,
   allocated:used,
   allowance,

@@ -6,10 +6,7 @@ Status: **isolated engineering verification; NO-GO for commercial launch.** Adde
 named-user acceptance evidence, one-identity-per-staff-seat enforcement, atomic invitation
 seat reservation, manager security review, bounded pseudonymous risk signals, CCS
 administrator case review/restriction, and Worker-boundary security-header wrapping.
-Migration `0005_named_user_protection.sql` is local only. Final pushed head for this
-update: `e225b609fc6abdf1de706079e72f1800bb788fb8` (PR #64, draft/open).
-
-Verified: platform **330 passed**, root **59 passed**, Chromium/Firefox/WebKit browser
+Migration `0005_named_user_protection.sql` is local only. Verified: platform **331 passed**, root **59 passed**, Chromium/Firefox/WebKit browser
 acceptance **144 passed**, ESLint zero warnings, TypeScript
 passed, production build passed, `db:verify` reports **6 migrations and 17 required
 tables** with foreign-key/quick checks OK. The local built Worker returned baseline

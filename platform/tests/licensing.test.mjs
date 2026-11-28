@@ -34,6 +34,14 @@ test('seat policy is owner-inclusive across the approved five bands',()=>{
  assert.equal(fitsPlan({staff:five},0,team,seatPolicy({})),true);assert.equal(fitsPlan({staff:five},0,team,seatPolicy({QUENVIRA_SEAT_POLICY:'owner-inclusive'})),false);
 });
 
+test('owner-inclusive policy does not double-count an owner who also has a staff profile',()=>{
+ const plan={maxPeople:5,maxStaff:5,maxStaffAccounts:4,staffAccess:true},owner={id:'owner',active:true},four=Array.from({length:4},(_,n)=>({id:'four'+n,active:true})),policy={ownerConsumesSeat:true,ownerStaffId:'owner'},state={staff:[owner,...four]};
+ assert.equal(fitsPlan(state,4,plan,policy),true);
+ assert.equal(seatUsage(state,plan,0,policy).allocated,5);
+ assert.equal(seatUsage(state,plan,0,policy).ownerStaffId,'owner');
+ assert.equal(fitsPlan({staff:[...state.staff,{id:'fifth',active:true}]},5,plan,policy),false);
+});
+
 test('named-user terms are mandatory at registration and checkout and are recorded with identity and timestamp',async()=>{
  const db=database();try{
   assert.equal((await call(db,'workspaces',{name:'No licence acceptance'})).status,400);
