@@ -11,8 +11,10 @@ This release-candidate record is supplemented by `SUBSCRIPTION_PROTECTION_2026-1
 The follow-up adds named-user acceptance evidence, one-identity-per-staff-seat enforcement,
 atomic invitation seat reservation, manager/CCS security review, bounded pseudonymous
 client signals and Worker-boundary header wrapping. Current verification is **330 platform
-tests**, **59 root tests**, six migrations/seventeen required tables, clean lint,
-TypeScript, production build and a local built-Worker header probe. No production change
+tests**, **59 root tests**, **144 browser acceptance cases** across Chromium/Firefox/WebKit
+and four viewports, six migrations/seventeen required tables, clean lint, TypeScript,
+production build and a local built-Worker header probe. Final pushed head:
+`e225b609fc6abdf1de706079e72f1800bb788fb8`. No production change
 was made. The current legacy staff-slot enforcement remains the default; the proposed
 owner-inclusive policy is opt-in pending owner approval.
 
