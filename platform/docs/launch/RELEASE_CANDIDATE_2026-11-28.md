@@ -2,7 +2,8 @@
 
 Status: **engineering release candidate for private staging and local acceptance. NO-GO for
 commercial launch.** This is an AI-assisted verification record, not independent human
-review, legal advice, a data-protection opinion or hosted production acceptance.
+review, legal advice, a data-protection opinion or hosted production acceptance. See the
+final 29 November handover in `FINAL_RELEASE_READINESS_2026-11-29.md`.
 
 
 ## Subscription-protection follow-up — 28 November 2026
@@ -10,7 +11,7 @@ review, legal advice, a data-protection opinion or hosted production acceptance.
 This release-candidate record is supplemented by `SUBSCRIPTION_PROTECTION_2026-11-28.md`.
 The follow-up adds named-user acceptance evidence, one-identity-per-staff-seat enforcement,
 atomic invitation seat reservation, manager/CCS security review, bounded pseudonymous
-client signals and Worker-boundary header wrapping. Current verification is **330 platform
+client signals and Worker-boundary header wrapping. Current verification is **331 platform
 tests**, **59 root tests**, **144 browser acceptance cases** across Chromium/Firefox/WebKit
 and four viewports, six migrations/seventeen required tables, clean lint, TypeScript,
 production build and a local built-Worker header probe. The exact verified code head is recorded in the PR handover. No production change
@@ -21,6 +22,7 @@ owner-inclusive policy is opt-in pending owner approval.
 
 - Repository: `cbprojectdesk-ship-it/projectdesk-platform1`
 - Branch: `feature/quenvira-launch-preparation-2026-11-22`
+- Final subscription-protection head: `52abea068d60053c0085120c400018f58d037978`
 - Reviewed code head: `0fda90599177bce44bc05df6a538d21eec64e674`
 - Previous verified head: `8f198ad5014cf3a763892fac0ae5e8f9fe7a7e7e`
 - Base integration tree: `526f0cfa22f86a371db5cd658311207815bc2a31`
@@ -59,7 +61,7 @@ Run from `platform/` unless noted.
 
 | Check | Result |
 |---|---|
-| Platform suite (`npm test`) | **331 passed, 0 failed, 0 skipped** |
+| Platform suite (`npm test`) | **335 passed, 0 failed, 0 skipped** |
 | Root demonstration suite (`npm test` at repository root) | **59 passed, 0 failed** |
 | Syntax (`npm run check`) | passed |
 | ESLint (`npx eslint . --ignore-pattern dist --ignore-pattern .next`) | passed |
@@ -68,12 +70,11 @@ Run from `platform/` unless noted.
 | Production build (`npm run build`) | passed |
 | Production dependency audit (`pnpm audit --prod --audit-level high`) | no known vulnerabilities |
 | Full dependency audit (`pnpm audit --audit-level critical`) | 1 moderate development-only `minimatch` advisory; no high or critical |
-| Chromium browser acceptance | **96 passed** — 1440, 360, 390 and 768 widths; five real client/API/SQLite scenarios per viewport |
+| Browser acceptance (CI, Chromium/Firefox/WebKit, four viewports) | **144 passed** — 1440, 360, 390 and 768 widths; real client/API/SQLite scenarios per viewport |
 
-The browser run used real Chromium against the source client, server handlers and
+The browser run used real browsers in CI against the source client, server handlers and
 disposable SQLite databases with simulated managed identity. It is not hosted sign-in,
-real-device, screen-reader, Firefox or WebKit acceptance. The repository's six-project CI
-workflow is configured to cover Firefox and WebKit when a pull request runs.
+real-device or screen-reader acceptance.
 
 ### Built Worker header probe
 

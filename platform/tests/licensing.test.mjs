@@ -66,6 +66,17 @@ test('the owner plus four staff fill the Team allowance; the fifth active profil
  }finally{db.sqlite.close()}
 });
 
+test('an owner staff profile is excluded from both seat display and invitation reservation',async()=>{
+ const {db,w}=await teamFixture();try{
+  const ids=await fourStaff(db,w);
+  db.sqlite.prepare("UPDATE memberships SET staff_id=? WHERE workspace_id=? AND user_id='alice'").run(ids[0],w);
+  const report=await call(db,'workspaces/'+w+'/security');
+  assert.equal(report.status,200);assert.equal(report.body.seats.activeStaff,3);assert.equal(report.body.seats.allocated,4);assert.equal(report.body.seats.remaining,1);
+  assert.equal((await call(db,'workspaces/'+w+'/invitations',{email:'seat@example.com',staffId:ids[1]})).status,201);
+  assert.equal((await call(db,'workspaces/'+w+'/invitations',{email:'overflow@example.com',staffId:ids[2]})).status,409);
+ }finally{db.sqlite.close()}
+});
+
 test('two simultaneous invitation attempts cannot reserve the same final seat',async()=>{
  const {db,w}=await teamFixture();try{
   for(let n=0;n<3;n++){const current=await call(db,'workspaces/'+w);assert.equal((await call(db,'workspaces/'+w+'/commands',{action:'staff.add',data:{name:'Concurrent '+n,role:'Cleaner',capacity:480},revision:current.body.revision,requestId:crypto.randomUUID()})).status,200)}

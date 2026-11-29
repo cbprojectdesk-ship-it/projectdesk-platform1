@@ -1,5 +1,6 @@
 import {handle} from './api.mjs';
 import {emailConfig} from './invoice-delivery.mjs';
+import {identityProof,verifyIdentityProof} from './identity-proof.mjs';
 
 const tools=[
  {name:'quenvira_email_retry_status',description:'Read counts of due and review-required invoice emails in workspaces you manage. Does not send messages or return recipient details.',inputSchema:{type:'object',properties:{},additionalProperties:false}},
@@ -35,6 +36,8 @@ export async function emailMcp(request,db,{billingEnv={},bucket,now=()=>new Date
  if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)return error(-32602,'This tool accepts no arguments.');
  const user=request.headers.get('oai-authenticated-user-id'),email=request.headers.get('oai-authenticated-user-email');
  if(!user||!email)return json({error:'Sign in with ChatGPT to continue.'},401);
+ const proofSecret=billingEnv.QUENVIRA_IDENTITY_PROOF_SECRET;
+ if(proofSecret&&!await verifyIdentityProof(request,user,email,proofSecret))return json({error:'Sign in with ChatGPT to continue.'},401);
  if(!db)return json({error:'Persistent storage is unavailable.'},503);
  try{
   // Authoritative app memberships limit the task to its caller's businesses.
@@ -43,6 +46,7 @@ export async function emailMcp(request,db,{billingEnv={},bucket,now=()=>new Date
   const mode=emailConfig(billingEnv)?.mode;
   if(!mode)return reply({content:[{type:'text',text:'Invoice email is not configured. Nothing was sent.'}],isError:true});
   const timestamp=now().toISOString();
+  const proof=proofSecret?await identityProof(user,email,proofSecret):null;
   const count=await db.prepare(`SELECT COUNT(*) AS due FROM invoice_outbox o WHERE o.mode=? AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=o.workspace_id AND m.user_id=? AND m.role='manager') AND ((o.status IN ('queued','retry') AND o.next_attempt_at<=?) OR (o.status='sending' AND o.lease_until<=?))`).bind(mode,user,timestamp,timestamp).first();
   const review=await db.prepare("SELECT COUNT(*) AS review FROM invoice_outbox o WHERE o.mode=? AND o.status='review' AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=o.workspace_id AND m.user_id=? AND m.role='manager')").bind(mode,user).first();
   let processed=0,blocked=0;
@@ -51,7 +55,7 @@ export async function emailMcp(request,db,{billingEnv={},bucket,now=()=>new Date
    for(const row of workspaces.results){
     // Reuse the ordinary manager API, including fresh membership and billing checks.
     const origin=new URL(request.url).origin;
-    const inner=new Request(origin+'/api/quenvira/workspaces/'+encodeURIComponent(row.workspace_id)+'/email-dispatch',{method:'POST',headers:{'content-type':'application/json',origin,'oai-authenticated-user-id':user,'oai-authenticated-user-email':email},body:'{}'});
+    const inner=new Request(origin+'/api/quenvira/workspaces/'+encodeURIComponent(row.workspace_id)+'/email-dispatch',{method:'POST',headers:{'content-type':'application/json',origin,'oai-authenticated-user-id':user,'oai-authenticated-user-email':email,...(proof?{'x-quenvira-identity-proof':proof}:{})},body:'{}'});
     const result=await handle(inner,db,{billingEnv,bucket,now,billingClient,emailDispatchLimit:1});
     if(result.ok)processed+=(await result.json()).processed;else blocked++;
    }

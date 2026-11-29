@@ -67,7 +67,7 @@ Run from `platform/`:
 
 | Check | Result |
 |---|---|
-| Platform suite | **331 passed, 0 failed** |
+| Platform suite | **335 passed, 0 failed** |
 | Browser acceptance (CI, Chromium/Firefox/WebKit, four viewports) | **144 passed** |
 | Root demonstration suite | **59 passed, 0 failed** |
 | ESLint | passed, zero warnings |
