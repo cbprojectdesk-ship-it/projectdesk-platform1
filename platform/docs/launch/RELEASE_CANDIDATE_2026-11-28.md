@@ -103,13 +103,14 @@ updated.
 
 Still requiring an owner decision:
 
-- exact geographical areas, jurisdiction availability and the founding allocation;
-- reservation timing, expiry, business uniqueness and treatment of existing rights;
-- Southport introductory-offer interaction and overflow allocations;
-- referral reward application, reversal and accumulated rewards;
+- approval and transition of the owner-inclusive named-user seat policy from the
+  existing legacy staff-slot policy;
 - cancellation timing, payment grace, refunds, disputes and package changes;
-- badge licensing, unresolved-mail retention and any Pro/Enterprise catalogue;
+- invoice-email activation and unresolved-message retention;
 - customer/controller/provider particulars, DPA/DPIA/ROPA, VAT and privacy review.
+
+No cross-platform promotional allocation, geographic-area programme or referral
+programme applies to Quenvira; see `CROSS_PLATFORM_SEPARATION_2026-11-29.md`.
 
 ## Remaining release blockers
 

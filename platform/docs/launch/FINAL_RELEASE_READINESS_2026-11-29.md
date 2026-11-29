@@ -97,9 +97,10 @@ Critical / owner action:
    complaint evidence.
 5. Monitoring/paging destination, named on-call owner and a tested production rollback
    drill.
-6. Owner decisions: owner-inclusive seat policy, geographical/founding allocation,
-   existing rights/overflow, Southport offer, referrals, cancellation/grace/refunds,
-   retention, legal/DPA/privacy/VAT and final commercial approval.
+6. Owner decisions: owner-inclusive seat policy and legacy-policy transition,
+   cancellation/grace/refunds and package changes, invoice-email activation and
+   retention, legal/DPA/privacy/VAT and final commercial approval. Cross-platform
+   promotional, geographic-area and referral rules do not apply to Quenvira.
 
 Non-critical:
 
