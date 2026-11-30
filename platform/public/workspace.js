@@ -1,3 +1,5 @@
+import {installMandatoryCheckboxErrors} from './mandatory-checkboxes.js';
+installMandatoryCheckboxErrors(document);
 import {createTeamFeatures} from './team-features.js';
 import {encryptBusinessBackup,decryptBusinessBackup} from './backup-crypto.js';
 import {prepareStaffPhoto} from './staff-photo.js';
