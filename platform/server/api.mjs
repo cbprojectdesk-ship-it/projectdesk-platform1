@@ -1,3 +1,4 @@
+import {runEmailRetention,createNotificationHold,releaseNotificationHold} from './email-retention.mjs';
 import {stripeFailureDiagnostic} from './stripe-diagnostics.mjs';
 import {publicPlans,selectPlan,fitsPlan,LARGE_TEAM_MESSAGE} from './plans.mjs';
 import * as F from './team-features.mjs';
@@ -181,6 +182,13 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
    if(config.mode==='live'&&!permittedMaintenance&&!recovery&&!await serviceTermsAccepted(db,workspace,config.termsVersion))problem(403,'A manager must accept the current business terms in Settings before editing. Viewing and exports remain available.');
    if(!permittedMaintenance&&!recovery&&!(await access()).canWrite)problem(402,planAccess.overLimit?(planAccess.staffAccess?LARGE_TEAM_MESSAGE:'Existing staff records or access exceed the current plan. Records and exports remain available; contact support before changing the plan.'):'Your trial or subscription has ended. A manager can manage the subscription in Settings. Records and exports remain available.');
   }
+  if(path.length===3&&path[2]==='email-retention'&&request.method==='POST'){
+   manager(m);const body=await readBody(request);
+   if(body.action==='hold')return json(await createNotificationHold(db,{workspace,outboxId:body.outboxId,user,reason:body.reason,now:timestamp}));
+   if(body.action==='release-hold'){await releaseNotificationHold(db,{workspace,id:body.id,user,now:timestamp});return json({ok:true});}
+   if(body.apply===true&&billingEnv.QUENVIRA_RETENTION_ENABLED!=='true')problem(503,'Routine retention application is not enabled. Dry-run and legal holds remain available.');
+   return json(await runEmailRetention(db,{workspace,mode:body.mode,now:timestamp,apply:body.apply===true}));
+  }
   if(path.length===3&&path[2]==='email-history'&&request.method==='GET'){manager(m);return json({configured:!!emailConfig(billingEnv),deliveries:await deliveryHistory(db,workspace)})}
   if(path.length===3&&path[2]==='email-dispatch'&&request.method==='POST'){manager(m);return json(await dispatchEmails(db,emailConfig(billingEnv),{now,workspace,limit:emailDispatchLimit}))}
   if(path.length===2&&request.method==='GET')return json({workspaceId:workspace,name:row.name,revision:row.revision,actor:{role:m.role,staffId:m.staff_id},today:asOf,documentMode:config?.mode==='live'?'live':'test',state:project(state,m)});
@@ -362,3 +370,4 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
   return json({error:e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem||e instanceof LicensingProblem?e.message:'Service temporarily unavailable.',code:e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem||e instanceof LicensingProblem?e.status:503},e instanceof Problem||e instanceof SubscriptionProblem||e instanceof EmailProblem||e instanceof LicensingProblem?e.status:503)
  }
 }
+

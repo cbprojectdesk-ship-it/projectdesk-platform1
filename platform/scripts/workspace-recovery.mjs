@@ -19,14 +19,16 @@ export const tables={
  security_cases:['id','workspace_id','subject_user_id','subject_staff_id','kind','severity','status','summary','evidence','created_at','updated_at','reviewed_by','resolution','resolved_at'],
  security_case_actions:['id','case_id','workspace_id','actor_user_id','action','note','created_at'],
  seat_events:['id','workspace_id','staff_id','user_id','action','created_at'],
- account_restrictions:['id','workspace_id','user_id','status','reason','case_id','created_by','created_at','lifted_by','lifted_at','appeal']
+ account_restrictions:['id','workspace_id','user_id','status','reason','case_id','created_by','created_at','lifted_by','lifted_at','appeal'],
+ notification_retention_holds:['id','workspace_id','outbox_id','reason','authorised_by','created_at','review_due','status','released_at','released_by']
 };
 const maximum=20*1024*1024;
 const securityTables=new Set(['account_clients','security_signals','security_cases','security_case_actions','seat_events','account_restrictions']);
-const legacyTables=Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('subscription_')&&!name.startsWith('invoice_')&&name!=='command_attempts'&&!securityTables.has(name)));
-const v2Tables={...Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('invoice_')&&name!=='command_attempts'&&!securityTables.has(name))),subscription_accounts:['workspace_id','trial_end','customer_id','checkout_id','checkout_generation','terms_version','terms_accepted_at']};
+const legacyTables=Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('subscription_')&&!name.startsWith('invoice_')&&name!=='command_attempts'&&name!=='notification_retention_holds'&&!securityTables.has(name)));
+const v2Tables={...Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('invoice_')&&name!=='command_attempts'&&name!=='notification_retention_holds'&&!securityTables.has(name))),subscription_accounts:['workspace_id','trial_end','customer_id','checkout_id','checkout_generation','terms_version','terms_accepted_at']};
 const v3LegacyTables={...v2Tables,invoice_outbox:['id','workspace_id','invoice_id','mode','payload','status','attempts','provider_id','first_attempt_at','next_attempt_at','lease_token','lease_until','last_error','created_at','updated_at'],invoice_email_events:['id','workspace_id','outbox_id','status','created_at'],command_attempts:['workspace_id','user_id','window_start','count']};
-const snapshotTables=snapshot=>{if(snapshot?.format==='quenvira-logical-backup-v1')return legacyTables;if(snapshot?.format==='quenvira-logical-backup-v2')return v2Tables;if(snapshot?.format==='quenvira-logical-backup-v3')return Object.hasOwn(snapshot.tables||{},'security_cases')?tables:v3LegacyTables;return tables};
+const beforeRetentionTables=Object.fromEntries(Object.entries(tables).filter(([name])=>name!=='notification_retention_holds'));
+const snapshotTables=snapshot=>{if(snapshot?.format==='quenvira-logical-backup-v1')return legacyTables;if(snapshot?.format==='quenvira-logical-backup-v2')return v2Tables;if(snapshot?.format==='quenvira-logical-backup-v3')return Object.hasOwn(snapshot.tables||{},'security_cases')?(Object.hasOwn(snapshot.tables||{},'notification_retention_holds')?tables:beforeRetentionTables):v3LegacyTables;return tables};
 function validate(snapshot){
  if(!snapshot||!['quenvira-logical-backup-v1','quenvira-logical-backup-v2','quenvira-logical-backup-v3'].includes(snapshot.format)||typeof snapshot.createdAt!=='string'||!Number.isFinite(Date.parse(snapshot.createdAt))||!snapshot.tables||Object.keys(snapshot.tables).sort().join()!==Object.keys(snapshotTables(snapshot)).sort().join())throw Error('Unsupported or incomplete backup.');
  for(const [table,columns]of Object.entries(snapshotTables(snapshot))){
@@ -78,3 +80,4 @@ export function restoreIntoEmptyDatabase(sqlite,snapshot){
   sqlite.exec('COMMIT');return Object.fromEntries(Object.keys(snapshot.tables).map(t=>[t,snapshot.tables[t].length]));
  }catch(error){sqlite.exec('ROLLBACK');throw error}
 }
+

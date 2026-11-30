@@ -1,3 +1,4 @@
+import {subscriptionReminderStatement} from './subscription-reminders.mjs';
 import {stripeOperation} from './stripe-diagnostics.mjs';
 // Server-only SaaS billing. Defaults to disabled; never trust a return URL,
 // visitor-supplied customer ID, price, status, or event metadata for access.
@@ -10,7 +11,7 @@ const fail=(status,message)=>{throw new SubscriptionProblem(status,message)};
 export const TERMS_VERSION='2026-10-28';
 export const PLAN_TERMS_VERSION='2026-10-30';
 const riskEvents=new Set(['charge.dispute.created','charge.refunded','radar.early_fraud_warning.created']);
-const handledEvents=new Set([...riskEvents,'checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed','customer.subscription.created','customer.subscription.updated','customer.subscription.deleted','invoice.paid','invoice.payment_failed']);
+const handledEvents=new Set([...riskEvents,'checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed','customer.subscription.created','customer.subscription.updated','customer.subscription.deleted','invoice.paid','invoice.payment_failed','invoice.upcoming']);
 const objectId=value=>typeof value==='string'?value:value?.id;
 export function billingConfig(env={}) {
  const mode=env.QUENVIRA_BILLING_MODE;
@@ -26,7 +27,7 @@ export function billingConfig(env={}) {
  let origin;try{origin=new URL(env.QUENVIRA_SITE_ORIGIN)}catch{fail(503,'Subscription origin is not configured.')}
  if(origin.protocol!=='https:'||origin.origin!==env.QUENVIRA_SITE_ORIGIN)fail(503,'Subscription origin is invalid.');
  if(mode==='live'&&env.QUENVIRA_PAID_LAUNCH_APPROVED!=='yes')fail(503,'Paid subscriptions have not been activated.');
- const policy=seatPolicy(env);return {mode,key,termsVersion,price:env.STRIPE_PRICE_ID,secret:env.STRIPE_WEBHOOK_SECRET,portal:env.STRIPE_PORTAL_CONFIGURATION,origin:origin.origin,selfServe:env.QUENVIRA_SELF_SERVE==='yes',seatPolicy:policy,...(plans?{plans}:{})};
+ const policy=seatPolicy(env);return {reminderFrom:env.QUENVIRA_EMAIL_FROM,mode,key,termsVersion,price:env.STRIPE_PRICE_ID,secret:env.STRIPE_WEBHOOK_SECRET,portal:env.STRIPE_PORTAL_CONFIGURATION,origin:origin.origin,selfServe:env.QUENVIRA_SELF_SERVE==='yes',seatPolicy:policy,...(plans?{plans}:{})};
 }
 export async function stripeClient(config) {
  const {default:Stripe}=await import('stripe');
@@ -211,8 +212,11 @@ export async function webhook(request,db,config,client){
  if(await db.prepare('SELECT id FROM subscription_events WHERE id = ?').bind(event.id).first())return {received:true,replayed:true};
  // Always query authoritative current state; never apply an old event snapshot.
  // This is a receipt, not an entitlement cache: writes independently query Stripe.
- await subscriptions(client,customerId);
+ const current=await subscriptions(client,customerId);
  const received=new Date();
- await db.batch([db.prepare('INSERT OR IGNORE INTO subscription_events (id,workspace_id,type,received_at) VALUES (?,?,?,?)').bind(event.id,account.workspace_id,event.type,received.toISOString()),db.prepare("DELETE FROM subscription_events WHERE received_at < ? AND type NOT IN ('charge.dispute.created','charge.refunded','radar.early_fraud_warning.created')").bind(new Date(received.getTime()-30*86400000).toISOString())]);
+ const subId=objectId(source?.parent?.subscription_details?.subscription??source?.subscription);
+ const reminder=event.type==='invoice.upcoming'?subscriptionReminderStatement(db,{account,subscription:current.find(s=>s.id===subId),invoice:source,config,now:received.getTime()}):null;
+ await db.batch([...(reminder?[reminder]:[]),db.prepare('INSERT OR IGNORE INTO subscription_events (id,workspace_id,type,received_at) VALUES (?,?,?,?)').bind(event.id,account.workspace_id,event.type,received.toISOString()),db.prepare("DELETE FROM subscription_events WHERE received_at < ? AND type NOT IN ('charge.dispute.created','charge.refunded','radar.early_fraud_warning.created')").bind(new Date(received.getTime()-30*86400000).toISOString())]);
  return {received:true};
 }
+

@@ -72,3 +72,12 @@ export const seatEvents=sqliteTable('seat_events',{
 export const accountRestrictions=sqliteTable('account_restrictions',{
  id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),userId:text('user_id').notNull(),status:text('status').notNull(),reason:text('reason').notNull(),caseId:text('case_id'),createdBy:text('created_by').notNull(),createdAt:text('created_at').notNull(),liftedBy:text('lifted_by'),liftedAt:text('lifted_at'),appeal:text('appeal')
 });
+
+
+export const notificationRetentionHolds=sqliteTable('notification_retention_holds',{
+ id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),
+ outboxId:text('outbox_id').notNull().references(()=>invoiceOutbox.id,{onDelete:'cascade'}),
+ reason:text('reason').notNull(),authorisedBy:text('authorised_by').notNull(),createdAt:text('created_at').notNull(),
+ reviewDue:text('review_due').notNull(),status:text('status').notNull().default('active'),releasedAt:text('released_at'),releasedBy:text('released_by')
+},t=>[index('notification_retention_hold_scope').on(t.workspaceId,t.outboxId,t.status)]);
+
