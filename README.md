@@ -66,3 +66,7 @@ owner decisions. This does not certify a paid launch.
 Support, business enquiries and privacy notices: [ccscreativetech@gmail.com](mailto:ccscreativetech@gmail.com).
 
 GitHub username and repository names, historical commits and customer identities are unchanged.
+
+## Mandatory development and release standard
+
+All contributors and agents must apply [CCS Design, Development and UX Protocol v1.0](docs/CCS_DESIGN_DEVELOPMENT_UX_PROTOCOL.md), effective 30 November 2026. Read [AGENTS.md](AGENTS.md) and complete the [release acceptance supplement](docs/CCS_RELEASE_ACCEPTANCE_CHECKLIST.md) alongside existing product checks. This documentation does not grant production approval or certify outstanding acceptance.
