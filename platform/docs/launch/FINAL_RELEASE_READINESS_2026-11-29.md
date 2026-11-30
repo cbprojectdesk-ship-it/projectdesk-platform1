@@ -134,3 +134,7 @@ independent review and private staging preparation. It is not approved for produ
 live billing, real customer data or customer email until the hosted identity, recovery,
 provider, monitoring and owner-decision gates are closed. Automated tests passing does
 not establish production readiness.
+
+## Mandatory CCS acceptance supplement — 30 November 2026
+
+Apply [CCS protocol v1.0](../../../docs/CCS_DESIGN_DEVELOPMENT_UX_PROTOCOL.md) and the [release acceptance checklist](../../../docs/CCS_RELEASE_ACCEPTANCE_CHECKLIST.md) before release approval. Existing verification above remains historical evidence; this documentation update does not rerun or certify it. Report functionality, usability, security, accessibility, human acceptance, operational readiness, outstanding issues and owner approvals separately. Resolve critical/high release blockers before production approval.
