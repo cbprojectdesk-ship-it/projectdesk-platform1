@@ -1,4 +1,6 @@
-import {subscriptionReminderStatement} from './subscription-reminders.mjs';
+import {subscriptionReminderStatement,subscriptionPaymentFailedStatement} from './subscription-reminders.mjs';
+import {failedRenewalGrace,customerDataRecovery} from './billing-policy.mjs';
+import {providerDisputeStatement} from './billing-requests.mjs';
 import {stripeOperation} from './stripe-diagnostics.mjs';
 // Server-only SaaS billing. Defaults to disabled; never trust a return URL,
 // visitor-supplied customer ID, price, status, or event metadata for access.
@@ -79,6 +81,12 @@ async function paid(subscription,config,client,now){
  const outstanding=await stripeOperation('invoices.list',()=>client.invoices.list({subscription:subscription.id,status:'open',limit:1}));
  return Array.isArray(outstanding.data)&&outstanding.data.length===0&&!outstanding.has_more;
 }
+async function failedInvoice(subscription,config,client){
+ const ref=subscription.latest_invoice;if(!ref)return null;
+ const invoice=typeof ref==='string'?await stripeOperation('invoices.retrieve',()=>client.invoices.retrieve(ref)):ref;
+ if(!invoice||invoice.status!=='open'||Number(invoice.amount_remaining)<=0||invoice.livemode!==(config.mode==='live')||objectId(invoice.customer)!==objectId(subscription.customer)||objectId(invoice.parent?.subscription_details?.subscription||invoice.subscription)!==subscription.id)return null;
+ return invoice;
+}
 const terminal=subscription=>['canceled','incomplete_expired'].includes(subscription.status);
 export async function entitlement(db,workspace,config,client,now=Date.now()){
  const account=await row(db,workspace);
@@ -87,23 +95,46 @@ export async function entitlement(db,workspace,config,client,now=Date.now()){
  const ongoing=current.filter(s=>!terminal(s));
  if(config.plans&&ongoing.length>1)fail(503,'Multiple subscriptions require support before plan access can be determined.');
  const matching=ongoing.filter(s=>matches(s,config));
- let active;for(const candidate of matching){if(await paid(candidate,config,client,now)){active=candidate;break}}
- const subscription=active||matching.find(s=>s.status==='trialing')||matching[0];
+ let active,grace=null;
+ for(const candidate of matching){
+  if(await paid(candidate,config,client,now)){active=candidate;break}
+  if(!grace&&['past_due','unpaid'].includes(candidate.status)){
+   const invoice=await failedInvoice(candidate,config,client);
+   const state=failedRenewalGrace({subscription:candidate,invoice,now});
+   if(state.active)grace={subscription:candidate,...state};
+  }
+ }
+ const subscription=active||matching.find(s=>s.status==='trialing')||grace?.subscription||matching[0];
  const trial=Date.parse(account.trial_end)>now;
  const plan=config.plans?(planForSubscription(subscription,config)||(trial?selectPlan(config,'team'):null)):null;
  let overLimit=false;
  if(plan){const business=await db.prepare('SELECT document FROM workspaces WHERE id=?').bind(workspace).first();const members=await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=? AND role='staff'").bind(workspace).first();const owner=await db.prepare("SELECT staff_id FROM memberships WHERE workspace_id=? AND role='manager' LIMIT 1").bind(workspace).first();overLimit=!business||!fitsPlan(JSON.parse(business.document),members.n,plan,{...config.seatPolicy,ownerStaffId:owner?.staff_id||undefined});}
  const periodEnd=subscription?.items?.data?.[0]?.current_period_end;
+ const paidThrough=Number.isSafeInteger(periodEnd)?periodEnd*1000:null;
+ const recovery=paidThrough?customerDataRecovery({paidThrough,now}):null;
  const cancelAt=Number.isSafeInteger(subscription?.cancel_at)&&subscription.cancel_at>0?subscription.cancel_at:null;
  const cancellationScheduled=!!subscription?.cancel_at_period_end||cancelAt!==null;
+ const canWrite=(!!active||trial||!!grace)&&!overLimit;
  return {
-  status:active?'active':subscription?.status==='active'?'payment_pending':subscription?.status||(trial?'trial':current.some(s=>s.status==='canceled')?'canceled':'expired'),
-  canWrite:(!!active||trial)&&!overLimit,...(config.plans?{plan:plan?.id||null,maxStaff:plan?.maxStaff||0,maxPeople:plan?.maxPeople||0,maxStaffAccounts:plan?.maxStaffAccounts||0,staffAccess:!!plan?.staffAccess,overLimit,plans:publicPlans(config)}:{}),trialEnd:account.trial_end,canManage:!!account.customer_id,
+  status:active?'active':grace?'past_due':subscription?.status==='active'?'payment_pending':subscription?.status||(trial?'trial':current.some(s=>s.status==='canceled')?'canceled':'expired'),
+  canWrite,...(config.plans?{plan:plan?.id||null,maxStaff:plan?.maxStaff||0,maxPeople:plan?.maxPeople||0,maxStaffAccounts:plan?.maxStaffAccounts||0,staffAccess:!!plan?.staffAccess,overLimit,plans:publicPlans(config)}:{}),trialEnd:account.trial_end,canManage:!!account.customer_id,
   canCheckout:ongoing.length===0,subscriptionStatus:subscription?.status||null,
   cancelAtPeriodEnd:!!subscription?.cancel_at_period_end,cancellationScheduled,cancelAt,
-  periodEnd:Number.isSafeInteger(periodEnd)?periodEnd:null
+  periodEnd:Number.isSafeInteger(periodEnd)?periodEnd:null,
+  graceActive:!!grace,graceEndsAt:grace?.endsAt||null,graceDaysRemaining:grace?.daysRemaining||0,paymentFailedAt:grace?.failedAt||null,
+  dataRecoveryStatus:grace?'grace':recovery?.status||null,dataRecoveryUntil:recovery?.recoveryUntil||null,
+  financialRecordsRetained:recovery?.financialRecordsRetained||'statutory',securityRecordsRetained:recovery?.securityRecordsRetained||'policy'
  };
 }
+export async function firstPaidInvoiceAt(db,workspace,config,client){
+ const account=await row(db,workspace);if(!account?.customer_id)return null;
+ const list=await stripeOperation('invoices.list',()=>client.invoices.list({customer:account.customer_id,status:'paid',limit:100}));
+ if(list.has_more)fail(503,'Paid invoice history requires support.');
+ const paid=(list.data||[]).filter(i=>i.livemode===(config.mode==='live')&&i.status==='paid'&&Number(i.amount_paid)>0&&Number.isSafeInteger(i.created)&&objectId(i.customer)===objectId(account.customer_id)).sort((a,b)=>a.created-b.created);
+ return paid[0]?new Date(paid[0].created*1000).toISOString():null;
+}
+
+
 
 async function customer(db,workspace,email,config,client,timestamp){
  let account=await startTrial(db,workspace,timestamp);
@@ -215,13 +246,20 @@ export async function webhook(request,db,config,client){
  const current=await subscriptions(client,customerId);
  const received=new Date();
  const subId=objectId(source?.parent?.subscription_details?.subscription??source?.subscription);
- // A scheduled cancellation or deleted subscription supersedes any queued
- // first-payment reminder. Keep the row for audit, but never send it.
+ const subscription=current.find(s=>s.id===subId);
+ // A cancellation, deletion or recovered payment supersedes queued reminders.
+ // Keep the rows for audit, but never send a stale request for money.
  const cancelled=new Set(current.filter(s=>s.status==='canceled'||s.cancel_at_period_end).map(s=>s.id));
  if(event.type==='customer.subscription.deleted'&&subId)cancelled.add(subId);
- const cancelReminders=[...cancelled].map(id=>db.prepare("UPDATE invoice_outbox SET status='cancelled',last_error=?,updated_at=? WHERE workspace_id=? AND status IN ('queued','retry','review') AND invoice_id LIKE ?").bind('Subscription cancellation superseded the payment reminder.',received.toISOString(),account.workspace_id,'subscription-reminder:%:'+id+':%'));
- const reminder=event.type==='invoice.upcoming'?subscriptionReminderStatement(db,{account,subscription:current.find(s=>s.id===subId),invoice:source,config,now:received.getTime()}):null;
- await db.batch([...(reminder?[reminder]:[]),...cancelReminders,db.prepare('INSERT OR IGNORE INTO subscription_events (id,workspace_id,type,received_at) VALUES (?,?,?,?)').bind(event.id,account.workspace_id,event.type,received.toISOString()),db.prepare("DELETE FROM subscription_events WHERE received_at < ? AND type NOT IN ('charge.dispute.created','charge.refunded','radar.early_fraud_warning.created')").bind(new Date(received.getTime()-30*86400000).toISOString())]);
+ const recovered=new Set(['invoice.paid','invoice.payment_succeeded'].includes(event.type)?current.filter(s=>s.status==='active').map(s=>s.id):[]);
+ const cancelStatements=(ids,reason)=>[...ids].flatMap(id=>[
+  db.prepare("UPDATE invoice_outbox SET status='cancelled',last_error=?,updated_at=? WHERE workspace_id=? AND status IN ('queued','retry','review') AND invoice_id LIKE ?").bind(reason,received.toISOString(),account.workspace_id,'subscription-reminder:%:'+id+':%'),
+  db.prepare("UPDATE invoice_outbox SET status='cancelled',last_error=?,updated_at=? WHERE workspace_id=? AND status IN ('queued','retry','review') AND invoice_id LIKE ?").bind(reason,received.toISOString(),account.workspace_id,'subscription-payment-reminder:%:'+id+':%'),
+ ]);
+ const reminder=event.type==='invoice.upcoming'?subscriptionReminderStatement(db,{account,subscription,invoice:source,config,now:received.getTime()}):null;
+ const paymentReminder=event.type==='invoice.payment_failed'?subscriptionPaymentFailedStatement(db,{account,subscription,invoice:source,config,now:received.getTime()}):null;
+ const dispute=event.type==='charge.dispute.created'?providerDisputeStatement(db,{workspace:account.workspace_id,providerReference:event.id,now:received.toISOString()}):null;
+ await db.batch([...(reminder?[reminder]:[]),...(paymentReminder?[paymentReminder]:[]),...(dispute?[dispute]:[]),...cancelStatements(cancelled,'Subscription cancellation superseded the reminder.'),...cancelStatements(recovered,'Subscription payment recovered before the reminder was sent.'),db.prepare('INSERT OR IGNORE INTO subscription_events (id,workspace_id,type,received_at) VALUES (?,?,?,?)').bind(event.id,account.workspace_id,event.type,received.toISOString()),db.prepare("DELETE FROM subscription_events WHERE received_at < ? AND type NOT IN ('charge.dispute.created','charge.refunded','radar.early_fraud_warning.created')").bind(new Date(received.getTime()-30*86400000).toISOString())]);
  return {received:true};
 }
 

@@ -81,3 +81,12 @@ export const notificationRetentionHolds=sqliteTable('notification_retention_hold
  reviewDue:text('review_due').notNull(),status:text('status').notNull().default('active'),releasedAt:text('released_at'),releasedBy:text('released_by')
 },t=>[index('notification_retention_hold_scope').on(t.workspaceId,t.outboxId,t.status)]);
 
+// Refund, dispute and package-change requests are records only. No money moves
+// from this table; provider actions require a separate authorised procedure.
+export const billingRequests=sqliteTable('billing_requests',{
+ id:text('id').primaryKey(),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id,{onDelete:'cascade'}),
+ kind:text('kind').notNull(),status:text('status').notNull(),requestedBy:text('requested_by').notNull(),requestedAt:text('requested_at').notNull(),
+ details:text('details').notNull(),eligibility:text('eligibility'),providerReference:text('provider_reference'),
+ decision:text('decision'),decidedBy:text('decided_by'),decidedAt:text('decided_at'),outcome:text('outcome'),
+ createdAt:text('created_at').notNull(),updatedAt:text('updated_at').notNull()
+},t=>[index('billing_requests_workspace').on(t.workspaceId,t.status,t.requestedAt),index('billing_requests_provider').on(t.providerReference)]);

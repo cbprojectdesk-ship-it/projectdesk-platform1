@@ -125,7 +125,7 @@ test('a CCS administrator can review and restrict a staff account only after a r
 });
 
 test('notification preparation is isolated and covers the subscription-protection workflow',()=>{
- const templates=securityNotificationCatalog();for(const name of ['suspicious_login','verification','credential_sharing','seat_limit','upgrade_required','formal_warning','restriction','resolved'])assert.ok(templates.some(t=>t.template===name));
+ const templates=securityNotificationCatalog();for(const name of ['suspicious_login','verification','credential_sharing','seat_limit','upgrade_required','formal_warning','restriction','payment_failed','payment_dispute','refund_review','package_change','resolved'])assert.ok(templates.some(t=>t.template===name));
  const message=securityNotification('formal_warning',{businessName:'Fictional Cleaning Co'});assert.match(message.subject,/fair-use/);assert.match(message.text,/warning/);assert.equal(typeof globalThis.fetch,'function');
- assert.equal(securityNotificationCatalog().length,8);
+ assert.equal(securityNotificationCatalog().length,12);
 });

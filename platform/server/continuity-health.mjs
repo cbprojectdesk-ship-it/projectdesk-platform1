@@ -1,12 +1,17 @@
 // Redacted evidence only. A saved artifact never proves automation completion or restoration.
-export function continuityHealth({now=Date.now(),lastBackupAt=null,lastBackupFailureAt=null,expectedBackup=false,maxBackupAgeMs=25*3600000,taskState=null,artifactVerified=false,lastMonitorAt=null,maxMonitorAgeMs=3600000}={}){
+export function continuityHealth({now=Date.now(),lastBackupAt=null,lastBackupFailureAt=null,expectedBackup=false,maxBackupAgeMs=25*3600000,taskState=null,artifactVerified=false,lastMonitorAt=null,maxMonitorAgeMs=3600000,paymentWebhookFailureAt=null,paymentWebhookSuccessAt=null,securityIncidentAt=null,securityIncidentResolvedAt=null,applicationErrorAt=null,applicationErrorResolvedAt=null,expectedTask=false,lastTaskAt=null,maxTaskAgeMs=25*3600000}={}){
  const valid=n=>Number.isFinite(n)&&n>0&&n<=now;
+ const unresolved=(failure,recovery)=>valid(failure)&&(!valid(recovery)||failure>=recovery);
  return {
-  backup_failed:valid(lastBackupFailureAt)&&(!valid(lastBackupAt)||lastBackupFailureAt>=lastBackupAt),
+  backup_failed:unresolved(lastBackupFailureAt,lastBackupAt),
   backup_missed:expectedBackup&&(!valid(lastBackupAt)||now-lastBackupAt>maxBackupAgeMs),
   automation_finalisation_unresolved:taskState==='failed'&&artifactVerified,
   automation_failed:taskState==='failed'&&!artifactVerified,
   monitor_missed:lastMonitorAt!==null&&(!valid(lastMonitorAt)||now-lastMonitorAt>maxMonitorAgeMs),
+  payment_webhook_failed:unresolved(paymentWebhookFailureAt,paymentWebhookSuccessAt),
+  security_incident:unresolved(securityIncidentAt,securityIncidentResolvedAt),
+  application_error:unresolved(applicationErrorAt,applicationErrorResolvedAt),
+  task_missed:expectedTask&&(!valid(lastTaskAt)||now-lastTaskAt>maxTaskAgeMs),
  };
 }
 export const PROPOSED_ALERT_EMAIL='charles@ccscreativetech.co.uk';

@@ -20,17 +20,20 @@ export const tables={
  security_case_actions:['id','case_id','workspace_id','actor_user_id','action','note','created_at'],
  seat_events:['id','workspace_id','staff_id','user_id','action','created_at'],
  account_restrictions:['id','workspace_id','user_id','status','reason','case_id','created_by','created_at','lifted_by','lifted_at','appeal'],
- notification_retention_holds:['id','workspace_id','outbox_id','reason','authorised_by','created_at','review_due','status','released_at','released_by']
+ notification_retention_holds:['id','workspace_id','outbox_id','reason','authorised_by','created_at','review_due','status','released_at','released_by'],
+ billing_requests:['id','workspace_id','kind','status','requested_by','requested_at','details','eligibility','provider_reference','decision','decided_by','decided_at','outcome','created_at','updated_at']
 };
 const maximum=20*1024*1024;
 const securityTables=new Set(['account_clients','security_signals','security_cases','security_case_actions','seat_events','account_restrictions']);
-const legacyTables=Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('subscription_')&&!name.startsWith('invoice_')&&name!=='command_attempts'&&name!=='notification_retention_holds'&&!securityTables.has(name)));
-const v2Tables={...Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('invoice_')&&name!=='command_attempts'&&name!=='notification_retention_holds'&&!securityTables.has(name))),subscription_accounts:['workspace_id','trial_end','customer_id','checkout_id','checkout_generation','terms_version','terms_accepted_at']};
+const laterTables=new Set(['billing_requests']);
+const legacyTables=Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('subscription_')&&!name.startsWith('invoice_')&&name!=='command_attempts'&&name!=='notification_retention_holds'&&!securityTables.has(name)&&!laterTables.has(name)));
+const v2Tables={...Object.fromEntries(Object.entries(tables).filter(([name])=>!name.startsWith('invoice_')&&name!=='command_attempts'&&name!=='notification_retention_holds'&&!securityTables.has(name)&&!laterTables.has(name))),subscription_accounts:['workspace_id','trial_end','customer_id','checkout_id','checkout_generation','terms_version','terms_accepted_at']};
 const v3LegacyTables={...v2Tables,invoice_outbox:['id','workspace_id','invoice_id','mode','payload','status','attempts','provider_id','first_attempt_at','next_attempt_at','lease_token','lease_until','last_error','created_at','updated_at'],invoice_email_events:['id','workspace_id','outbox_id','status','created_at'],command_attempts:['workspace_id','user_id','window_start','count']};
-const beforeRetentionTables=Object.fromEntries(Object.entries(tables).filter(([name])=>name!=='notification_retention_holds'));
-const snapshotTables=snapshot=>{if(snapshot?.format==='quenvira-logical-backup-v1')return legacyTables;if(snapshot?.format==='quenvira-logical-backup-v2')return v2Tables;if(snapshot?.format==='quenvira-logical-backup-v3')return Object.hasOwn(snapshot.tables||{},'security_cases')?(Object.hasOwn(snapshot.tables||{},'notification_retention_holds')?tables:beforeRetentionTables):v3LegacyTables;return tables};
+const v3Tables=Object.fromEntries(Object.entries(tables).filter(([name])=>name!=='billing_requests'));
+const beforeRetentionTables=Object.fromEntries(Object.entries(v3Tables).filter(([name])=>name!=='notification_retention_holds'));
+const snapshotTables=snapshot=>{if(snapshot?.format==='quenvira-logical-backup-v1')return legacyTables;if(snapshot?.format==='quenvira-logical-backup-v2')return v2Tables;if(snapshot?.format==='quenvira-logical-backup-v3')return Object.hasOwn(snapshot.tables||{},'security_cases')?(Object.hasOwn(snapshot.tables||{},'notification_retention_holds')?v3Tables:beforeRetentionTables):v3LegacyTables;return tables};
 function validate(snapshot){
- if(!snapshot||!['quenvira-logical-backup-v1','quenvira-logical-backup-v2','quenvira-logical-backup-v3'].includes(snapshot.format)||typeof snapshot.createdAt!=='string'||!Number.isFinite(Date.parse(snapshot.createdAt))||!snapshot.tables||Object.keys(snapshot.tables).sort().join()!==Object.keys(snapshotTables(snapshot)).sort().join())throw Error('Unsupported or incomplete backup.');
+ if(!snapshot||!['quenvira-logical-backup-v1','quenvira-logical-backup-v2','quenvira-logical-backup-v3','quenvira-logical-backup-v4'].includes(snapshot.format)||typeof snapshot.createdAt!=='string'||!Number.isFinite(Date.parse(snapshot.createdAt))||!snapshot.tables||Object.keys(snapshot.tables).sort().join()!==Object.keys(snapshotTables(snapshot)).sort().join())throw Error('Unsupported or incomplete backup.');
  for(const [table,columns]of Object.entries(snapshotTables(snapshot))){
   const rows=snapshot.tables[table];if(!Array.isArray(rows)||rows.length>50000)throw Error('Invalid backup rows.');
   for(const row of rows){
@@ -45,7 +48,7 @@ export function snapshotDatabase(sqlite){
  // a caller's surrounding transaction. It does not make R2 exports atomic.
  sqlite.exec('SAVEPOINT quenvira_snapshot');
  try{
-  const snapshot=validate({format:'quenvira-logical-backup-v3',createdAt:new Date().toISOString(),tables:Object.fromEntries(Object.entries(tables).map(([table,columns])=>[table,sqlite.prepare(`SELECT ${columns.join(',')} FROM ${table}`).all().map(row=>({...row}))]))});
+  const snapshot=validate({format:'quenvira-logical-backup-v4',createdAt:new Date().toISOString(),tables:Object.fromEntries(Object.entries(tables).map(([table,columns])=>[table,sqlite.prepare(`SELECT ${columns.join(',')} FROM ${table}`).all().map(row=>({...row}))]))});
   sqlite.exec('RELEASE quenvira_snapshot');return snapshot;
  }catch(error){sqlite.exec('ROLLBACK TO quenvira_snapshot');sqlite.exec('RELEASE quenvira_snapshot');throw error}
 }

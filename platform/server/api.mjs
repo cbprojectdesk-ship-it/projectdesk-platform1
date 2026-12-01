@@ -6,7 +6,9 @@ import {websiteEnquiry} from './website-enquiries.mjs';
 import {jobPhotoKey,decodeJobPhoto,prepareJobPhoto} from './job-photos.mjs';
 import {EmailProblem,assertRecipientAvailable,authoriseDispatcher,emailConfig,prepareDelivery,enqueueStatement,deliveryHistory,dispatchEmails,emailWebhook} from './invoice-delivery.mjs';
 import {health} from './health.mjs';
-import {billingReview,billingConfig,liveVerificationConfig,stripeClient,startTrial,entitlement,checkout,portal,webhook,assertDeletable,SubscriptionProblem,TERMS_VERSION,assertServiceTerms,serviceTermsAccepted,acceptServiceTerms} from './subscriptions.mjs';
+import {billingReview,billingConfig,liveVerificationConfig,stripeClient,startTrial,entitlement,checkout,portal,webhook,assertDeletable,SubscriptionProblem,TERMS_VERSION,assertServiceTerms,serviceTermsAccepted,acceptServiceTerms,firstPaidInvoiceAt} from './subscriptions.mjs';
+import {createBillingRequest,listBillingRequests,adminBillingRequests,adminReviewBillingRequest,refundRequestEligibility} from './billing-requests.mjs';
+import {planChangeDirection} from './billing-policy.mjs';
 import {createBusinessBackup,prepareBusinessRestore,BACKUP_LIMIT} from './business-backup.mjs';
 import {photoKey,decodePhoto,setStaffPhoto} from './staff-photos.mjs';
 import {saveSupplier,issueInvoice,creditInvoice,assertFinancialRestore} from './billing.mjs';
@@ -133,6 +135,17 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
    }
    problem(404,'Route not found.');
   }
+  if(path[0]==='admin'&&path[1]==='billing'){
+   if(!isCcsAdmin(user,email,billingEnv))problem(403,'CCS administrator access required.');
+   if(path.length===3&&path[2]==='requests'&&request.method==='GET'){
+    const status=url.searchParams.get('status');return json(await adminBillingRequests(db,{status:status?[status]:undefined,limit:url.searchParams.get('limit')}));
+   }
+   if(path.length===4&&path[2]==='requests'&&request.method==='POST'){
+    const body=await readBody(request);
+    try{return json(await adminReviewBillingRequest(db,{id:path[3],action:body.action,note:body.note,actor:{userId:user,ccsAdmin:true},now:timestamp}))}catch(e){problem(400,e.message)}
+   }
+   problem(404,'Route not found.');
+  }
   if(path.length<2||path[0]!=='workspaces')problem(404,'Route not found.');
   const workspace=path[1],m=await membership(db,workspace,user);
   const {row,state}=await load(db,workspace);
@@ -167,6 +180,27 @@ export async function handle(request,db,{now=()=>new Date(),bucket,pilotEmails,b
    if(body.action==='review-case')return json(await reviewCase(db,workspace,{userId:user},{...body,action:body.caseAction||body.reviewAction},timestamp));
    if(body.action==='accept-named-user-terms'){const result=await recordNamedUserTerms(db,workspace,user,body,timestamp);return json(result)}
    problem(400,'Unknown security action.');
+  }
+  if(path.length===3&&path[2]==='billing-requests'){
+   manager(m);
+   if(request.method==='GET')return json({requests:await listBillingRequests(db,workspace,user)});
+   const body=await readBody(request);
+   if(!['refund','plan-change'].includes(body.kind))problem(400,'Choose refund or plan-change.');
+   let eligibility=null;
+   if(body.kind==='refund'){
+    let firstPaymentAt=null;
+    if(config){try{firstPaymentAt=await firstPaidInvoiceAt(db,workspace,config,await getClient())}catch(e){if(!(e instanceof SubscriptionProblem))throw e}}
+    eligibility=refundRequestEligibility({firstPaymentAt,requestedAt:timestamp,firstPayment:body.firstPayment!==false,customerType:body.customerType==='consumer'?'consumer':'business'});
+   }else{
+    if(!config?.plans)problem(503,'Plan changes are not available in this configuration.');
+    const current=await access(),currentPlan=selectPlan(config,current.plan),target=selectPlan(config,body.targetPlan);
+    if(!target)problem(400,'Choose an available target plan.');
+    const direction=planChangeDirection({currentPlan,targetPlan:target});
+    if(!direction.allowed)problem(409,direction.reason);
+    if(direction.direction==='upgrade'&&body.confirm!==true)problem(400,'Confirm the disclosed prorated upgrade charge before requesting the change.');
+    eligibility={...direction,targetPlan:target.id,confirmationRecorded:body.confirm===true};
+   }
+   try{return json(await createBillingRequest(db,{workspace,user,kind:body.kind,details:body.details,now:timestamp,eligibility}),201)}catch(e){problem(400,e.message)}
   }
   // An expired subscription keeps read/export, revocation and deletion paths.
   // Paid workflow mutations require a fresh authoritative provider check.

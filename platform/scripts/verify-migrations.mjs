@@ -2,7 +2,7 @@
 // and never connects to D1 or any hosted resource.
 import fs from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-const required=['workspaces','memberships','history','operations','events','invitations','subscription_accounts','subscription_events','invoice_outbox','invoice_email_events','command_attempts','account_clients','security_signals','security_cases','security_case_actions','seat_events','account_restrictions','notification_retention_holds'];
+const required=['workspaces','memberships','history','operations','events','invitations','subscription_accounts','subscription_events','invoice_outbox','invoice_email_events','command_attempts','account_clients','security_signals','security_cases','security_case_actions','seat_events','account_restrictions','notification_retention_holds','billing_requests'];
 const sqlite=new DatabaseSync(':memory:');
 try{
  sqlite.exec('PRAGMA foreign_keys = ON');

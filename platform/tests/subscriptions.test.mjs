@@ -77,6 +77,21 @@ test('subscription lifecycle grants only current paid correct-plan access; perio
  const s=paid();s.cancel_at_period_end=true;f.client.setSubs([s]);assert.equal((await entitlement(f.db,f.workspace,config,f.client,now)).canWrite,true);
  s.items.data[0].current_period_end=Math.floor(now/1000);assert.equal((await entitlement(f.db,f.workspace,config,f.client,now)).canWrite,false);s.items.data[0].current_period_end+=1000;s.items.data[0].price.id='price_other';assert.equal((await entitlement(f.db,f.workspace,config,f.client,now)).canWrite,false);s.items.data[0].price.id='price_test';s.livemode=true;assert.equal((await entitlement(f.db,f.workspace,config,f.client,now)).canWrite,false);f.db.sqlite.close();
 });
+test('seven-day failed-renewal grace preserves records and expires closed without granting paid status',async()=>{
+ const f=await fixture();await expire(f);
+ const failed=paid('past_due'),failedAt=Math.floor(now/1000)-3600;
+ failed.latest_invoice={id:'in_failed',livemode:false,status:'open',amount_remaining:1900,customer:'cus_test',subscription:'sub_test',attempted:true,attempt_count:1,created:failedAt,status_transitions:{finalized_at:failedAt}};
+ f.client.setSubs([failed]);
+ try{
+  let access=await entitlement(f.db,f.workspace,config,f.client,now);
+  assert.equal(access.status,'past_due');assert.equal(access.canWrite,true);assert.equal(access.graceActive,true);assert.equal(access.graceDaysRemaining,7);assert.equal(access.graceEndsAt,new Date((failedAt+7*86400)*1000).toISOString());
+  assert.equal(access.dataRecoveryStatus,'grace');assert.ok(access.dataRecoveryUntil);
+  const allowed=await call(f,'workspaces/'+f.workspace+'/commands',{action:'customer.save',data:customer,revision:0,requestId:crypto.randomUUID()});assert.equal(allowed.status,200);
+  access=await entitlement(f.db,f.workspace,config,f.client,now+7*86400000);assert.equal(access.status,'past_due');assert.equal(access.canWrite,false);assert.equal(access.graceActive,false);
+  const blocked=await call(f,'workspaces/'+f.workspace+'/commands',{action:'customer.save',data:customer,revision:1,requestId:crypto.randomUUID()},'alice',new Date(now+7*86400000).toISOString());assert.equal(blocked.status,402);
+  f.client.setSubs([paid()]);access=await entitlement(f.db,f.workspace,config,f.client,now+7*86400000);assert.equal(access.canWrite,true);assert.equal(access.graceActive,false);
+ }finally{f.db.sqlite.close()}
+});
 test('API enforces trial expiry for manager/staff writes, preserves read/backup, prevents paid deletion and isolates billing',async()=>{
  const f=await fixture(),person=await fixtures(f.db,f.workspace);await setup(f.db,'bob');await expire(f);
  const command={action:'customer.save',data:customer,revision:f.db.sqlite.prepare('SELECT revision FROM workspaces WHERE id=?').get(f.workspace).revision,requestId:crypto.randomUUID()};assert.equal((await call(f,'workspaces/'+f.workspace+'/commands',command)).status,402);assert.equal((await call(f,'workspaces/'+f.workspace)).status,200);assert.equal((await call(f,'workspaces/'+f.workspace+'/backup-file')).status,200);
@@ -157,6 +172,7 @@ test('signed refund/dispute/fraud events resolve provider ownership and retain a
  assert.deepEqual(await webhook(await signed(event),f.db,config,f.client),{received:true});assert.deepEqual(await webhook(await signed(event),f.db,config,f.client),{received:true,replayed:true});
  }
  assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM subscription_events').get().n,3);assert.deepEqual(await billingReview(f.db,f.workspace),{billingReviewRecorded:true});assert.equal((await call(f,'workspaces/'+f.workspace+'/subscription')).body.billingReviewRecorded,true);
+ assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM billing_requests WHERE kind='dispute' AND status='open'").get().n,1);assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM account_restrictions').get().n,0);
  f.db.sqlite.prepare("UPDATE subscription_events SET received_at='2020-01-01'").run();await webhook(await signed({id:'evt_normal',livemode:false,type:'invoice.paid',data:{object:{customer:'cus_test'}}}),f.db,config,f.client);assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM subscription_events WHERE id LIKE 'evt_risk%'").get().n,3);
  f.client.charges.retrieve=async()=>({id:'ch_risk',livemode:true,customer:'cus_test',payment_intent:'pi_risk'});await assert.rejects(webhook(await signed({id:'evt_wrong',livemode:false,type:'charge.refunded',data:{object:{id:'ch_risk'}}}),f.db,config,f.client),/mode mismatch/);
  assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM subscription_events WHERE id='evt_wrong'").get().n,0);

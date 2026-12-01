@@ -9,7 +9,7 @@ export function emailConfig(env={}){
  if(!['test','live'].includes(mode))return null;
  if(mode==='live'&&env.QUENVIRA_CUSTOMER_INVOICES_APPROVED!=='yes')return null;
  if(!validEmail(env.QUENVIRA_EMAIL_FROM)||!env.RESEND_API_KEY||!env.RESEND_WEBHOOK_SECRET)return null;
- return {promotionRemindersEnabled:env.QUENVIRA_PROMOTION_REMINDERS_ENABLED==='true',retentionEnabled:env.QUENVIRA_RETENTION_ENABLED==='true',mode,from:env.QUENVIRA_EMAIL_FROM,key:env.RESEND_API_KEY,webhookSecret:env.RESEND_WEBHOOK_SECRET,allowlist:(env.QUENVIRA_EMAIL_TEST_RECIPIENTS||'').split(',').map(s=>s.trim().toLowerCase()).filter(validEmail)};
+ return {promotionRemindersEnabled:env.QUENVIRA_PROMOTION_REMINDERS_ENABLED==='true',paymentRemindersEnabled:env.QUENVIRA_PAYMENT_REMINDERS_ENABLED==='true',retentionEnabled:env.QUENVIRA_RETENTION_ENABLED==='true',mode,from:env.QUENVIRA_EMAIL_FROM,key:env.RESEND_API_KEY,webhookSecret:env.RESEND_WEBHOOK_SECRET,allowlist:(env.QUENVIRA_EMAIL_TEST_RECIPIENTS||'').split(',').map(s=>s.trim().toLowerCase()).filter(validEmail)};
 }
 export function prepareDelivery(state,invoiceId,config){
  if(!config)fail(503,'Automatic email is not configured. Your invoice remains saved.');
@@ -35,7 +35,7 @@ export async function deliveryHistory(db,workspace){
 export async function dispatchEmails(db,config,{now=()=>new Date(),fetcher=fetch,workspace,limit=5}={}){
  if(!config)fail(503,'Automatic email is not configured. No emails were sent.');
  if(config.retentionEnabled===true&&workspace)await runEmailRetention(db,{workspace,mode:config.mode,now:now().toISOString(),apply:true});
- const serviceFilter=config.promotionRemindersEnabled?'':" AND invoice_id NOT LIKE 'subscription-reminder:%'";
+ const serviceFilter=(config.promotionRemindersEnabled?'':" AND invoice_id NOT LIKE 'subscription-reminder:%'")+(config.paymentRemindersEnabled?'':" AND invoice_id NOT LIKE 'subscription-payment-reminder:%'");
  const timestamp=now().toISOString(),scope=workspace?' AND workspace_id = ?':'';
  // One small batch bounds costs and Worker duration. A durable lease survives crashes.
  const batchSize=Number.isInteger(limit)?Math.max(1,Math.min(5,limit)):5;
@@ -60,10 +60,12 @@ export async function dispatchEmails(db,config,{now=()=>new Date(),fetcher=fetch
   try{await assertRecipientAvailable(db,row.workspace_id,{payload:row.payload})}catch{status='failed';error='Recipient suppressed after a bounce or complaint.';await update();continue}
   // Re-check test allowlist and sender at dispatch, including after configuration changes.
   if(payload.from!==config.from||config.mode==='test'&&!config.allowlist.includes(payload.to[0].toLowerCase())){error='Email configuration changed. Operator review required.';await update();continue}
-  const service=row.invoice_id.match(/^subscription-reminder:(cus_\w+):(sub_\w+):(\d+)$/);
+  const service=row.invoice_id.match(/^subscription-(payment-)?reminder:(cus_\w+):(sub_\w+):(.+)$/);
   if(service){
    const account=await db.prepare('SELECT customer_id FROM subscription_accounts WHERE workspace_id=?').bind(row.workspace_id).first();
-   if(account?.customer_id!==service[1]||Number(service[3])*1000<=Date.parse(timestamp)){status='review';error='Subscription reminder facts require reconciliation.';await update();continue;}
+   const validTrial=!service[1]&&/^\d+$/.test(service[4])&&Number(service[4])*1000>Date.parse(timestamp);
+   const validPayment=service[1]==='payment-'&&/^in_\w+$/.test(service[4]);
+   if(account?.customer_id!==service[2]||!validTrial&&!validPayment){status='review';error='Subscription reminder facts require reconciliation.';await update();continue;}
   }else{
   const business=await db.prepare('SELECT document FROM workspaces WHERE id=?').bind(row.workspace_id).first();
   const invoice=business&&JSON.parse(business.document).invoices.find(i=>i.id===row.invoice_id);
