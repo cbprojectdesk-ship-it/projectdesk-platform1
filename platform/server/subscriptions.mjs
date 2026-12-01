@@ -215,8 +215,13 @@ export async function webhook(request,db,config,client){
  const current=await subscriptions(client,customerId);
  const received=new Date();
  const subId=objectId(source?.parent?.subscription_details?.subscription??source?.subscription);
+ // A scheduled cancellation or deleted subscription supersedes any queued
+ // first-payment reminder. Keep the row for audit, but never send it.
+ const cancelled=new Set(current.filter(s=>s.status==='canceled'||s.cancel_at_period_end).map(s=>s.id));
+ if(event.type==='customer.subscription.deleted'&&subId)cancelled.add(subId);
+ const cancelReminders=[...cancelled].map(id=>db.prepare("UPDATE invoice_outbox SET status='cancelled',last_error=?,updated_at=? WHERE workspace_id=? AND status IN ('queued','retry','review') AND invoice_id LIKE ?").bind('Subscription cancellation superseded the payment reminder.',received.toISOString(),account.workspace_id,'subscription-reminder:%:'+id+':%'));
  const reminder=event.type==='invoice.upcoming'?subscriptionReminderStatement(db,{account,subscription:current.find(s=>s.id===subId),invoice:source,config,now:received.getTime()}):null;
- await db.batch([...(reminder?[reminder]:[]),db.prepare('INSERT OR IGNORE INTO subscription_events (id,workspace_id,type,received_at) VALUES (?,?,?,?)').bind(event.id,account.workspace_id,event.type,received.toISOString()),db.prepare("DELETE FROM subscription_events WHERE received_at < ? AND type NOT IN ('charge.dispute.created','charge.refunded','radar.early_fraud_warning.created')").bind(new Date(received.getTime()-30*86400000).toISOString())]);
+ await db.batch([...(reminder?[reminder]:[]),...cancelReminders,db.prepare('INSERT OR IGNORE INTO subscription_events (id,workspace_id,type,received_at) VALUES (?,?,?,?)').bind(event.id,account.workspace_id,event.type,received.toISOString()),db.prepare("DELETE FROM subscription_events WHERE received_at < ? AND type NOT IN ('charge.dispute.created','charge.refunded','radar.early_fraud_warning.created')").bind(new Date(received.getTime()-30*86400000).toISOString())]);
  return {received:true};
 }
 
