@@ -29,6 +29,34 @@
       "when": 1792994400000,
       "tag": "0003_invoice_outbox",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1793600000000,
+      "tag": "0004_command_attempts",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1793600001000,
+      "tag": "0005_named_user_protection",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796040000000,
+      "tag": "0006_notification_retention_holds",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796087223620,
+      "tag": "0007_ambiguous_masque",
+      "breakpoints": true
     }
   ]
 }

@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {emailMcp} from '../server/email-mcp.mjs';
+import {identityProof} from '../server/identity-proof.mjs';
 import {handle} from '../server/api.mjs';
 import {startTrial,TERMS_VERSION} from '../server/subscriptions.mjs';
 import {database,setup,fixtures,command,job,request,ORIGIN,fixed} from './support/database.mjs';
 const env={QUENVIRA_EMAIL_MODE:'test',QUENVIRA_EMAIL_FROM:'invoices@example.com',RESEND_API_KEY:'synthetic-key',RESEND_WEBHOOK_SECRET:'synthetic-signing-key',QUENVIRA_EMAIL_TEST_RECIPIENTS:'home@example.com'};
 function rpc(name,user='alice',args={}){const headers={'content-type':'application/json'};if(user){headers['oai-authenticated-user-id']=user;headers['oai-authenticated-user-email']=user+'@example.com'}return new Request(ORIGIN+'/mcp',{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})}
 const invoke=(db,name,user='alice',extra={})=>emailMcp(rpc(name,user),db,{billingEnv:env,now:fixed,...extra});
+async function proofRpc(name,user,secret){const base=rpc(name,user),headers=new Headers(base.headers);headers.set('x-quenvira-identity-proof',await identityProof(user,user+'@example.com',secret));return new Request(base,{headers})}
 async function queued(db,user='alice'){
  const w=await setup(db,user),f=await fixtures(db,w);
  await command(db,w,'supplier.save',{legalName:'Fictional Cleaner',address:'Fictional Road',contact:'billing@example.com',entity:'sole-trader',vatRegistered:false});
@@ -38,6 +40,24 @@ test('unattended retry survives a missed run and preserves the provider key with
   await invoke(db,'quenvira_process_due_invoice_emails','alice',later);assert.equal(calls.length,2);assert.equal(calls[0],calls[1]);assert.equal(db.sqlite.prepare('SELECT status FROM invoice_outbox').get().status,'accepted');
  }finally{globalThis.fetch=original;db.sqlite.close()}
 });
+test('identity-proof mode preserves unattended dispatch without trusting caller headers',async()=>{
+ const db=database(),original=globalThis.fetch;try{
+  await queued(db);const calls=[];globalThis.fetch=async(url,options)=>{calls.push(options.headers['Idempotency-Key']);return new Response('{"id":"synthetic-proof-id"}',{status:200})};
+  const billingEnv={...env,QUENVIRA_IDENTITY_PROOF_SECRET:'fictional-identity-proof-secret-0123456789'};
+  assert.equal((await result(await emailMcp(await proofRpc('quenvira_process_due_invoice_emails','alice',billingEnv.QUENVIRA_IDENTITY_PROOF_SECRET),db,{billingEnv,now:fixed}))).processed,1);
+  assert.equal(calls.length,1);assert.equal(db.sqlite.prepare('SELECT status FROM invoice_outbox').get().status,'accepted');
+ }finally{globalThis.fetch=original;db.sqlite.close()}
+});
+test('identity-proof mode also authenticates MCP calls and internal dispatch',async()=>{
+ const db=database(),original=globalThis.fetch;try{
+  await queued(db);const secret='fictional-identity-proof-secret-0123456789',billingEnv={...env,QUENVIRA_IDENTITY_PROOF_SECRET:secret};
+  const unsigned=rpc('quenvira_email_retry_status');assert.equal((await emailMcp(unsigned,db,{billingEnv,now:fixed})).status,401);
+  const status=await emailMcp(await proofRpc('quenvira_email_retry_status','alice',secret),db,{billingEnv,now:fixed});assert.equal(status.status,200);
+  globalThis.fetch=async()=>new Response('{"id":"synthetic-proof-id"}',{status:200});
+  const dispatch=await emailMcp(await proofRpc('quenvira_process_due_invoice_emails','alice',secret),db,{billingEnv,now:fixed});const body=await dispatch.json();assert.equal(body.result.isError,undefined);
+  assert.equal(db.sqlite.prepare('SELECT status FROM invoice_outbox').get().status,'accepted');
+ }finally{globalThis.fetch=original;db.sqlite.close()}
+});
 test('disabled and unapproved live modes never dispatch',async()=>{
  const db=database(),original=globalThis.fetch;try{await queued(db);let sends=0;globalThis.fetch=async()=>{sends++;throw Error()};for(const billingEnv of [{},{...env,QUENVIRA_EMAIL_MODE:'live'}]){const r=await invoke(db,'quenvira_process_due_invoice_emails','alice',{billingEnv});assert.equal((await r.json()).result.isError,true)}assert.equal(sends,0)}finally{globalThis.fetch=original;db.sqlite.close()}
 });
@@ -55,4 +75,18 @@ test('a different manager cannot send another business queue',async()=>{
   await queued(db);await setup(db,'bob');let sends=0;globalThis.fetch=async()=>{sends++;throw Error('must not send')};
   assert.equal((await result(await invoke(db,'quenvira_process_due_invoice_emails','bob'))).processed,0);assert.equal(sends,0);assert.equal(db.sqlite.prepare('SELECT attempts FROM invoice_outbox').get().attempts,0);
  }finally{globalThis.fetch=original;db.sqlite.close()}
+});
+
+test('browser cross-origin MCP calls are rejected before identity or queue access',async()=>{
+ const request=new Request('https://app.example/mcp',{method:'POST',headers:{'content-type':'application/json',origin:'https://evil.example','oai-authenticated-user-id':'alice','oai-authenticated-user-email':'alice@example.com'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+ const response=await emailMcp(request,null,{});
+ assert.equal(response.status,403);
+ assert.match(await response.text(),/Same-origin/);
+});
+
+test('sec-fetch-site cross-site MCP requests are rejected without an Origin header',async()=>{
+ const request=new Request('https://app.example/mcp',{method:'POST',headers:{'content-type':'application/json','sec-fetch-site':'cross-site','oai-authenticated-user-id':'alice','oai-authenticated-user-email':'alice@example.com'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+ const response=await emailMcp(request,null,{});
+ assert.equal(response.status,403);
+ assert.match(await response.text(),/Same-origin/);
 });

@@ -1,3 +1,4 @@
+import {installMandatoryCheckboxErrors} from '../public/mandatory-checkboxes.js';
 import {createTeamFeatures} from '../public/team-features.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import {prepareInvoiceEmail,copyInvoiceText} from '../public/invoice-email.js';
 const source=fs.readFileSync(new URL('../public/workspace.js',import.meta.url),'utf8').replace(/^import .*?;\n/gm,'');
 test('invoice preview retains its issued mode independently of the current workspace mode',async()=>{
  const db=database();try{
-  const w=await setup(db),h=await browserAdapter(db);
+  await setup(db);const h=await browserAdapter(db);
   const data=h.ui.data();data.documentMode='live';
   const invoice={id:'local-mode-preview',number:'QV-9999',customerName:'Fictional QA',address:'Fictional Road',description:'Fictional service',issued:'2026-10-20',due:'2026-11-03',net:0,tax:0,total:0,vat:0,status:'Issued',issue:{supplier:{legalName:'Fictional QA',address:'Fictional Road',contact:'qa@example.com',vatRegistered:false},supplyDate:'2026-10-20',line:{description:'Fictional service',unitPrice:0}}};
   data.state.invoices.push(invoice);h.ui.invoiceDetail(invoice.id);
@@ -25,7 +26,7 @@ async function browserAdapter(db,user='alice'){
  const make=()=>({innerHTML:'',textContent:'',open:false,dataset:{},setAttribute(){},classList:{add(){},remove(){}},showModal(){this.open=true},close(){this.open=false},click(){},focus(){},setSelectionRange(){}});
  for(const k of ['#app','#modal','#toast','#form-error','#workspace-select','#job-date','#search','#save-status'])elements.set(k,make());
  const control={dropNextResponse:false,failNextRefresh:false,malformedNextResponse:false,failNextResponse:false,malformedNextRefresh:false,failNextRefreshResponse:false};
- const context={createTeamFeatures,encryptBusinessBackup,decryptBusinessBackup,prepareStaffPhoto,showConflictWarning:()=>false,prepareInvoiceEmail,copyInvoiceText,console,Map,Set,Object,String,Array,Number,Math,Date,Intl,Error,URL,Blob,crypto,JSON,setTimeout(){return 0},confirm:()=>true,location:{hash:'',pathname:'/workspace.html',origin:ORIGIN},history:{replaceState(){}},document:{querySelector:s=>elements.get(s)||null,querySelectorAll:()=>currentControls,addEventListener:(name,fn)=>events.set(name,fn),createElement:make},window:{location:{assign(url){control.redirectedURL=url}},addEventListener:(name,fn)=>events.set(name,fn)},FormData:class{constructor(form){return new Map(Object.entries(form.values).filter(([name])=>!form.controls?.find(c=>c.name===name)?.disabled))}},fetch:async(path,options)=>{if(path.endsWith('/subscription')&&control.billingResponse){control.billingBody=options.body?JSON.parse(options.body):null;if(options.body)control.lastBillingWrite=control.billingBody;return new Response(JSON.stringify(options.body?{url:control.paymentURL||'https://checkout.stripe.com/c/pay/test'}:control.billingResponse),{status:200})}const value=await request(db,path.replace('/api/quenvira/',''),options.body?JSON.parse(options.body):undefined,user);if(!options.body&&control.malformedNextRefresh){control.malformedNextRefresh=false;return new Response('truncated',{status:200})}if(!options.body&&control.failNextRefreshResponse){control.failNextRefreshResponse=false;return new Response(JSON.stringify({error:'Refresh unavailable'}),{status:503})}if(!options.body&&control.failNextRefresh){control.failNextRefresh=false;throw Error('Refresh unavailable')}if(options.body&&control.malformedNextResponse){control.malformedNextResponse=false;return new Response('truncated',{status:200})}if(options.body&&control.failNextResponse){control.failNextResponse=false;return new Response(JSON.stringify({error:'Temporary upstream error'}),{status:502})}if(control.dropNextResponse){control.dropNextResponse=false;throw Error('Lost response after commit')}return new Response(JSON.stringify(value.body),{status:value.status,headers:{'Content-Type':'application/json'}})}};
+ const context={installMandatoryCheckboxErrors,createTeamFeatures,encryptBusinessBackup,decryptBusinessBackup,prepareStaffPhoto,showConflictWarning:()=>false,prepareInvoiceEmail,copyInvoiceText,console,Map,Set,Object,String,Array,Number,Math,Date,Intl,Error,URL,Blob,crypto,JSON,setTimeout(){return 0},confirm:()=>true,location:{hash:'',pathname:'/workspace.html',origin:ORIGIN},history:{replaceState(){}},document:{querySelector:s=>elements.get(s)||null,querySelectorAll:()=>currentControls,addEventListener:(name,fn)=>events.set(name,fn),createElement:make},window:{location:{assign(url){control.redirectedURL=url}},addEventListener:(name,fn)=>events.set(name,fn)},FormData:class{constructor(form){return new Map(Object.entries(form.values).filter(([name])=>!form.controls?.find(c=>c.name===name)?.disabled))}},fetch:async(path,options)=>{if(path.endsWith('/subscription')&&control.billingResponse){control.billingBody=options.body?JSON.parse(options.body):null;if(options.body)control.lastBillingWrite=control.billingBody;return new Response(JSON.stringify(options.body?{url:control.paymentURL||'https://checkout.stripe.com/c/pay/test'}:control.billingResponse),{status:200})}const value=await request(db,path.replace('/api/quenvira/',''),options.body?JSON.parse(options.body):undefined,user);if(!options.body&&control.malformedNextRefresh){control.malformedNextRefresh=false;return new Response('truncated',{status:200})}if(!options.body&&control.failNextRefreshResponse){control.failNextRefreshResponse=false;return new Response(JSON.stringify({error:'Refresh unavailable'}),{status:503})}if(!options.body&&control.failNextRefresh){control.failNextRefresh=false;throw Error('Refresh unavailable')}if(options.body&&control.malformedNextResponse){control.malformedNextResponse=false;return new Response('truncated',{status:200})}if(options.body&&control.failNextResponse){control.failNextResponse=false;return new Response(JSON.stringify({error:'Temporary upstream error'}),{status:502})}if(control.dropNextResponse){control.dropNextResponse=false;throw Error('Lost response after commit')}return new Response(JSON.stringify(value.body),{status:value.status,headers:{'Content-Type':'application/json'}})}};
  vm.createContext(context);vm.runInContext(source.replace(/start\(\);\s*$/,`globalThis.ready=start();globalThis.ui={act,command,reload,render,closeModal,formCustomer,formJob,jobDetail,formInvoice,invoiceDetail,addDay,data:()=>data,busy:()=>busy};`),context);
  await context.ready;
  return {ui:context.ui,context,elements,control,emit(name,event){events.get(name)?.(event)},navigate(hash){context.location.hash=hash;events.get('hashchange')()},async submit(kind,values,id='',scope='visit'){currentControls=Object.keys(values).map(name=>({name,disabled:false,dataset:{}}));const form={dataset:{form:kind,id,scope},values,controls:currentControls,closest(){return this}};events.get('submit')({target:form,preventDefault(){}});const deadline=Date.now()+5000;while(context.ui.busy()){if(Date.now()>deadline)throw Error('Form did not settle');await new Promise(resolve=>setTimeout(resolve,1))}}};
@@ -133,8 +134,21 @@ test('unsaved changes can be kept when closing or navigating, then discarded exp
  h.context.confirm=()=>false;await h.ui.act('close');assert.equal(h.elements.get('#modal').open,true);h.navigate('#team');assert.equal(h.elements.get('#modal').open,true);assert.match(h.elements.get('#app').innerHTML,/Let’s set up your working day/);
  h.context.confirm=()=>true;await h.ui.act('close');assert.equal(h.elements.get('#modal').open,false);warned=false;h.emit('beforeunload',{preventDefault(){warned=true}});assert.equal(warned,false);db.sqlite.close();
 });
+test('discarding a rejected booking clears its warning without hiding an uncertain saved change',async()=>{
+ const db=database();try{
+  const w=await setup(db),f=await fixtures(db,w);await command(db,w,'job.save',job(f));const h=await browserAdapter(db);
+  h.ui.formJob();h.emit('input',{target:{readOnly:false,closest:()=>({dataset:{form:'job'}})}});
+  await assert.rejects(()=>h.ui.command('job.save',job(f)),/overlapping/);assert.equal(h.elements.get('#save-status').textContent,'Changes not saved');
+  h.context.confirm=()=>false;await h.ui.act('close');assert.equal(h.elements.get('#modal').open,true);assert.equal(h.elements.get('#save-status').textContent,'Changes not saved');
+  h.context.confirm=()=>true;await h.ui.act('close');assert.equal(h.elements.get('#save-status').textContent,'Up to date');assert.equal(h.ui.data().state.jobs.length,1);
+  h.ui.formCustomer();h.control.dropNextResponse=true;const values={...customer,name:'Fictional uncertain save'};
+  await assert.rejects(()=>h.ui.command('customer.save',values),/Connection lost/);await h.ui.act('close');assert.equal(h.elements.get('#save-status').textContent,'Check your last update');
+  await assert.rejects(()=>h.ui.command('staff.add',{name:'Blocked',role:'Cleaner',capacity:480}),/unconfirmed/);
+  await h.ui.command('customer.save',values);assert.equal(h.ui.data().state.customers.filter(c=>c.name===values.name).length,1);assert.equal(h.elements.get('#save-status').textContent,'All changes saved');
+ }finally{db.sqlite.close()}
+});
 test('save feedback identifies an uncertain update and resolves after replay without duplicating records',async()=>{
- const db=database(),w=await setup(db),h=await browserAdapter(db);h.control.dropNextResponse=true;
+ const db=database();await setup(db);const h=await browserAdapter(db);h.control.dropNextResponse=true;
  await assert.rejects(()=>h.ui.command('staff.add',{name:'Saved once',role:'Cleaner',capacity:480}),/Connection lost/);assert.equal(h.elements.get('#save-status').textContent,'Check your last update');
  await h.ui.command('staff.add',{name:'Saved once',role:'Cleaner',capacity:480});assert.equal(h.elements.get('#save-status').textContent,'All changes saved');assert.equal(h.ui.data().state.staff.length,1);db.sqlite.close();
 });
@@ -181,7 +195,8 @@ test('existing subscriptions show cancellation dates and management without offe
    await h.ui.act('subscription');const html=h.elements.get('#modal').innerHTML;
    assert.match(html,/Cancellation is scheduled for/);assert.match(html,/05\/11\/2026/);assert.match(html,/Manage subscription \/ cancel/);assert.match(html,/Refresh subscription status/);assert.match(html,/Sandbox testing only/);assert.doesNotMatch(html,/data-form="subscription"/);assert.doesNotMatch(html,/Continue to secure checkout/);
   }
-  h.control.billingResponse={enabled:true,status:'canceled',canWrite:false,canManage:true,canCheckout:true};await h.ui.act('subscription');assert.match(h.elements.get('#modal').innerHTML,/Continue to secure checkout/);
+  h.control.billingResponse={enabled:true,mode:'test',status:'past_due',canWrite:true,canManage:true,canCheckout:false,graceActive:true,graceDaysRemaining:4,graceEndsAt:'2026-12-08T12:00:00Z'};await h.ui.act('subscription');const grace=h.elements.get('#modal').innerHTML;assert.match(grace,/Payment grace period/);assert.match(grace,/4 day\(s\) remain/);assert.match(grace,/does not make duplicate charges/);assert.doesNotMatch(grace,/Editing is paused/);
+  h.control.billingResponse={enabled:true,mode:'test',status:'canceled',canWrite:false,canManage:true,canCheckout:true,dataRecoveryUntil:'2027-03-31T00:00:00.000Z'};await h.ui.act('subscription');const recovered=h.elements.get('#modal').innerHTML;assert.match(recovered,/Continue to secure checkout/);assert.match(recovered,/90-day recovery period/);assert.match(recovered,/financial and security records follow separate statutory and policy retention/i);
  }finally{db.sqlite.close()}
 });
 
@@ -250,5 +265,32 @@ test('staff UI saves own availability, requests leave and reads only their notif
 });
 
 test('staged Solo/Team chooser shows exact prices and sends elected plan and current terms without old price',async()=>{
- const db=database();try{await setup(db);const h=await browserAdapter(db);h.control.billingResponse={enabled:true,mode:'test',status:'trial',canWrite:true,canCheckout:true,termsVersion:'2026-10-29',plans:[{id:'solo',name:'Solo',amount:799,maxStaff:1,staffAccess:false},{id:'team',name:'Team',amount:1499,maxStaff:5,maxPeople:5,maxStaffAccounts:4,staffAccess:true}]};await h.ui.act('subscription');const html=h.elements.get('#modal').innerHTML;assert.match(html,/£7.99/);assert.match(html,/£14.99/);assert.match(html,/name="plan" required/);assert.match(html,/subscription-terms-solo-team.html/);assert.doesNotMatch(html,/£19/);assert.match(html,/Above twenty people, request a tailored quote/);assert.match(html,/including the owner/);await h.submit('subscription',{acceptTerms:'yes',plan:'solo',termsVersion:'2026-10-29'});assert.equal(h.control.billingBody.plan,'solo');assert.equal(h.control.billingBody.termsVersion,'2026-10-29');assert.equal(h.control.redirectedURL,'https://checkout.stripe.com/c/pay/test');}finally{db.sqlite.close()}
+ const db=database();try{await setup(db);const h=await browserAdapter(db);h.control.billingResponse={enabled:true,mode:'test',status:'trial',canWrite:true,canCheckout:true,termsVersion:'2026-10-30',plans:[{id:'solo',name:'Solo',amount:799,maxStaff:1,staffAccess:false},{id:'team',name:'Team',amount:1499,maxStaff:5,maxPeople:5,maxStaffAccounts:4,staffAccess:true}]};await h.ui.act('subscription');const html=h.elements.get('#modal').innerHTML;assert.match(html,/£7.99/);assert.match(html,/£14.99/);assert.match(html,/name="plan" required/);assert.match(html,/subscription-terms-solo-team.html/);assert.doesNotMatch(html,/£19/);assert.match(html,/Above twenty people, request a tailored quote/);assert.match(html,/owner\/manager does not consume a paid staff slot/);assert.match(html,/licensed per named user/);assert.match(html,/acceptNamedUserTerms/);await h.submit('subscription',{acceptTerms:'yes',plan:'solo',termsVersion:'2026-10-30',acceptNamedUserTerms:'yes',namedUserTermsVersion:'2026-11-28'});assert.equal(h.control.billingBody.plan,'solo');assert.equal(h.control.billingBody.termsVersion,'2026-10-30');assert.equal(h.control.billingBody.acceptNamedUserTerms,true);assert.equal(h.control.billingBody.namedUserTermsVersion,'2026-11-28');assert.equal(h.control.redirectedURL,'https://checkout.stripe.com/c/pay/test');}finally{db.sqlite.close()}
+});
+
+test('manager can deactivate and reactivate profiles through the team UI while inactive assignments stay unavailable',async()=>{
+ const db=database();try{const w=await setup(db),f=await fixtures(db,w),h=await browserAdapter(db);h.navigate('#team');assert.match(h.elements.get('#app').innerHTML,/Deactivate/);
+ await h.ui.act('staff-active',f.staffId);assert.equal(h.ui.data().state.staff[0].active,false);h.navigate('#team');assert.match(h.elements.get('#app').innerHTML,/Inactive · history retained/);assert.match(h.elements.get('#app').innerHTML,/Reactivate/);
+ h.ui.formJob();assert.ok(!h.elements.get('#modal').innerHTML.includes(`value="${f.staffId}"`));
+ await h.ui.act('staff-active',f.staffId);assert.equal(h.ui.data().state.staff[0].active,true);
+ db.sqlite.prepare("INSERT INTO memberships VALUES (?,?,'staff',?)").run(w,'worker',f.staffId);const staff=await browserAdapter(db,'worker');await assert.rejects(staff.ui.act('staff-active',f.staffId),/Manager access/);
+ }finally{db.sqlite.close()}
+});
+
+
+test('manager can review named-user seats and advisory security cases without automatic enforcement',async()=>{
+ const db=database();try{const w=await setup(db),h=await browserAdapter(db);const at=new Date().toISOString();db.sqlite.prepare("INSERT INTO security_cases (id,workspace_id,subject_user_id,subject_staff_id,kind,severity,status,summary,evidence,created_at,updated_at) VALUES ('case-ui',?,'alice',NULL,'suspected-sharing','medium','open','Fictional advisory case','{}',?,?)").run(w,at,at);
+ await h.ui.act('security');const html=h.elements.get('#modal').innerHTML;assert.match(html,/Named users/);assert.match(html,/Seats:/);assert.match(html,/Fictional advisory case/);assert.match(html,/No automatic suspension/);assert.match(html,/case-ui/);
+ await h.submit('security-case',{caseId:'case-ui',caseAction:'dismiss',note:'Fictional false positive'});assert.equal(db.sqlite.prepare('SELECT status FROM security_cases WHERE id=?').get('case-ui').status,'dismissed');
+ }finally{db.sqlite.close()}
+});
+test('manager can record a refund or package-change request from the subscription screen without moving money',async()=>{
+ const db=database();await setup(db);const h=await browserAdapter(db);
+ try{
+  h.control.billingResponse={enabled:true,mode:'test',status:'active',canWrite:true,canManage:true,canCheckout:false};
+  await h.ui.act('subscription');assert.match(h.elements.get('#modal').innerHTML,/Request a refund or package change/);
+  await h.ui.act('billing-request');assert.match(h.elements.get('#modal').innerHTML,/Refund or package change request/);assert.match(h.elements.get('#modal').innerHTML,/No refund or charge is made automatically/);
+  await h.submit('billing-request',{kind:'refund',details:'First payment refund requested within 14 days.',firstPayment:'on'});
+  const row=db.sqlite.prepare("SELECT kind,status FROM billing_requests").get();assert.equal(row.kind,'refund');assert.equal(row.status,'open');assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM invoice_outbox WHERE status='queued'").get().n,0);
+ }finally{db.sqlite.close()}
 });

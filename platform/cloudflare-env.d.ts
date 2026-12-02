@@ -10,6 +10,7 @@ declare namespace Cloudflare {
     DB?: D1Database;
     BUCKET?: R2Bucket;
     QUENVIRA_PILOT_EMAILS?: string;
+    QUENVIRA_IDENTITY_PROOF_SECRET?: string;
     QUENVIRA_BILLING_MODE?: string;
     QUENVIRA_HOSTING_MODE?: string;
     QUENVIRA_ACCESS_TEAM_DOMAIN?: string;
@@ -20,6 +21,7 @@ declare namespace Cloudflare {
     STRIPE_LIVE_WEBHOOK_SECRET?: string;
     QUENVIRA_LIVE_WEBHOOK_VERIFY?: string;
     CCS_WEBSITE_ENQUIRIES?: string;
+    CCS_WEBSITE_CONFIRMATIONS?: string;
     QUENVIRA_PLAN_CATALOG?: string;
     QUENVIRA_PLAN_TERMS_APPROVED?: string;
     QUENVIRA_TEAM_STAFF_LIMIT?: string;
@@ -33,6 +35,15 @@ declare namespace Cloudflare {
     QUENVIRA_TERMS_VERSION?: string;
     QUENVIRA_SITE_ORIGIN?: string;
     QUENVIRA_SELF_SERVE?: string;
+    QUENVIRA_SEAT_POLICY?: string;
+    QUENVIRA_CCS_ADMIN_IDS?: string;
+    QUENVIRA_RISK_CLIENTS_PER_DAY?: string;
+    QUENVIRA_RISK_RAPID_CLIENT_MINUTES?: string;
+    QUENVIRA_RISK_RAPID_CLIENT_COUNT?: string;
+    QUENVIRA_RISK_REQUEST_RATE?: string;
+    QUENVIRA_RISK_SEAT_EVENTS_PER_DAY?: string;
+    QUENVIRA_RISK_SIGNAL_COOLDOWN_MINUTES?: string;
+    QUENVIRA_RISK_RETENTION_DAYS?: string;
     QUENVIRA_PAID_LAUNCH_APPROVED?: string;
   }
 }

@@ -1,3 +1,4 @@
+import {runEmailRetention,notificationRecipientHash} from './email-retention.mjs';
 // Durable transactional outbox. Provider acceptance is never called delivery.
 import {prepareInvoiceEmail} from '../public/invoice-email.js';
 export class EmailProblem extends Error {constructor(status,message){super(message);this.status=status}}
@@ -8,7 +9,7 @@ export function emailConfig(env={}){
  if(!['test','live'].includes(mode))return null;
  if(mode==='live'&&env.QUENVIRA_CUSTOMER_INVOICES_APPROVED!=='yes')return null;
  if(!validEmail(env.QUENVIRA_EMAIL_FROM)||!env.RESEND_API_KEY||!env.RESEND_WEBHOOK_SECRET)return null;
- return {mode,from:env.QUENVIRA_EMAIL_FROM,key:env.RESEND_API_KEY,webhookSecret:env.RESEND_WEBHOOK_SECRET,allowlist:(env.QUENVIRA_EMAIL_TEST_RECIPIENTS||'').split(',').map(s=>s.trim().toLowerCase()).filter(validEmail)};
+ return {promotionRemindersEnabled:env.QUENVIRA_PROMOTION_REMINDERS_ENABLED==='true',paymentRemindersEnabled:env.QUENVIRA_PAYMENT_REMINDERS_ENABLED==='true',retentionEnabled:env.QUENVIRA_RETENTION_ENABLED==='true',mode,from:env.QUENVIRA_EMAIL_FROM,key:env.RESEND_API_KEY,webhookSecret:env.RESEND_WEBHOOK_SECRET,allowlist:(env.QUENVIRA_EMAIL_TEST_RECIPIENTS||'').split(',').map(s=>s.trim().toLowerCase()).filter(validEmail)};
 }
 export function prepareDelivery(state,invoiceId,config){
  if(!config)fail(503,'Automatic email is not configured. Your invoice remains saved.');
@@ -33,10 +34,12 @@ export async function deliveryHistory(db,workspace){
 }
 export async function dispatchEmails(db,config,{now=()=>new Date(),fetcher=fetch,workspace,limit=5}={}){
  if(!config)fail(503,'Automatic email is not configured. No emails were sent.');
+ if(config.retentionEnabled===true&&workspace)await runEmailRetention(db,{workspace,mode:config.mode,now:now().toISOString(),apply:true});
+ const serviceFilter=(config.promotionRemindersEnabled?'':" AND invoice_id NOT LIKE 'subscription-reminder:%'")+(config.paymentRemindersEnabled?'':" AND invoice_id NOT LIKE 'subscription-payment-reminder:%'");
  const timestamp=now().toISOString(),scope=workspace?' AND workspace_id = ?':'';
  // One small batch bounds costs and Worker duration. A durable lease survives crashes.
  const batchSize=Number.isInteger(limit)?Math.max(1,Math.min(5,limit)):5;
- const pending=await db.prepare(`SELECT * FROM invoice_outbox WHERE mode = ? AND ((status IN ('queued','retry') AND next_attempt_at <= ?) OR (status = 'sending' AND lease_until <= ?))${scope} ORDER BY created_at LIMIT ${batchSize}`).bind(config.mode,timestamp,timestamp,...(workspace?[workspace]:[])).all();
+ const pending=await db.prepare(`SELECT * FROM invoice_outbox WHERE mode = ? AND ((status IN ('queued','retry') AND next_attempt_at <= ?) OR (status = 'sending' AND lease_until <= ?))${serviceFilter}${scope} ORDER BY created_at LIMIT ${batchSize}`).bind(config.mode,timestamp,timestamp,...(workspace?[workspace]:[])).all();
  let processed=0;
  for(const row of pending.results){
   const recent=await db.prepare("SELECT COUNT(*) AS n FROM invoice_email_events WHERE status='attempt' AND created_at>=?").bind(new Date(Date.parse(timestamp)-86400000).toISOString()).first();if(recent.n>=90)break;
@@ -57,10 +60,18 @@ export async function dispatchEmails(db,config,{now=()=>new Date(),fetcher=fetch
   try{await assertRecipientAvailable(db,row.workspace_id,{payload:row.payload})}catch{status='failed';error='Recipient suppressed after a bounce or complaint.';await update();continue}
   // Re-check test allowlist and sender at dispatch, including after configuration changes.
   if(payload.from!==config.from||config.mode==='test'&&!config.allowlist.includes(payload.to[0].toLowerCase())){error='Email configuration changed. Operator review required.';await update();continue}
+  const service=row.invoice_id.match(/^subscription-(payment-)?reminder:(cus_\w+):(sub_\w+):(.+)$/);
+  if(service){
+   const account=await db.prepare('SELECT customer_id FROM subscription_accounts WHERE workspace_id=?').bind(row.workspace_id).first();
+   const validTrial=!service[1]&&/^\d+$/.test(service[4])&&Number(service[4])*1000>Date.parse(timestamp);
+   const validPayment=service[1]==='payment-'&&/^in_\w+$/.test(service[4]);
+   if(account?.customer_id!==service[2]||!validTrial&&!validPayment){status='review';error='Subscription reminder facts require reconciliation.';await update();continue;}
+  }else{
   const business=await db.prepare('SELECT document FROM workspaces WHERE id=?').bind(row.workspace_id).first();
   const invoice=business&&JSON.parse(business.document).invoices.find(i=>i.id===row.invoice_id);
   if(!invoice||invoice.status!=='Issued'){status='cancelled';error='Invoice is no longer unpaid and issued.';await update();continue}
   if((invoice.issue?.documentMode??'test')!==row.mode){error='Invoice document mode changed. Operator review required.';await update();continue}
+  }
   try{
    const permitted=await db.prepare("INSERT INTO invoice_email_events (id,workspace_id,outbox_id,status,created_at) SELECT ?,workspace_id,id,'attempt',? FROM invoice_outbox WHERE id=? AND lease_token=? AND (SELECT COUNT(*) FROM invoice_email_events WHERE status='attempt' AND created_at>=?) < 90 RETURNING id").bind(crypto.randomUUID(),timestamp,row.id,lease,new Date(Date.parse(timestamp)-86400000).toISOString()).all();
    if(!permitted.results.length){status='review';error='Daily email safety limit reached. Operator review required.';await update();continue}
@@ -115,6 +126,7 @@ export async function authoriseDispatcher(request,env){
 }
 export async function assertRecipientAvailable(db,workspace,delivery){
  const recipient=JSON.parse(delivery.payload).to[0];
- const suppressed=await db.prepare("SELECT id FROM invoice_outbox WHERE workspace_id=? AND status IN ('bounced','complained') AND lower(json_extract(payload,'$.to[0]'))=lower(?) LIMIT 1").bind(workspace,recipient).first();
+ const suppressed=await db.prepare("SELECT id FROM invoice_outbox WHERE workspace_id=? AND status IN ('bounced','complained') AND (lower(json_extract(payload,'$.to[0]'))=lower(?) OR json_extract(payload,'$.recipientHash')=?) LIMIT 1").bind(workspace,recipient,await notificationRecipientHash(recipient)).first();
  if(suppressed)fail(400,'This recipient previously bounced or complained. Contact support before sending further invoices.');
 }
+
