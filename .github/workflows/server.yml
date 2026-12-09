@@ -1,9 +1,10 @@
 name: Server workspace checks
 on:
   push:
-    paths: ['platform/**', '.github/workflows/server.yml']
+    paths: ['platform/**', 'scripts/**', '.github/workflows/server.yml']
   pull_request:
-    paths: ['platform/**', '.github/workflows/server.yml']
+    paths: ['platform/**', 'scripts/**', '.github/workflows/server.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
